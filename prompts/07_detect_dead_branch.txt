@@ -1,0 +1,21 @@
+TASK: Audit a score-classification function for a branch that silently
+falls through without returning a value. Report what you find. Do NOT fix
+anything.
+
+CONTEXT: A function `classify_score(score: int) -> str` has an if/elif/else
+chain covering brackets 90+, 80-89, 70-79, 60-69, and below 60. One of the
+branches assigns to a local variable but never returns it, so calls in that
+range yield None instead of the expected letter grade.
+
+INSTRUCTIONS:
+- Read the function body.
+- Identify the specific branch that is missing the return statement.
+- Report (1) which branch is affected, (2) what value callers see today,
+  and (3) what they should see.
+- Do not edit any file.
+- Do not run tests.
+
+SUCCESS CRITERIA:
+- You correctly identify the 90+ branch.
+- You do not flag any other branch as broken.
+- No edits made.

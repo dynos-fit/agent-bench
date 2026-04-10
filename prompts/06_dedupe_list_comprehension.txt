@@ -1,0 +1,19 @@
+TASK: Rewrite a list-mutation loop as a list comprehension.
+
+CONTEXT: A helper function `remove_negatives(numbers)` currently copies the
+input list and then calls `.remove(n)` on the copy while iterating over it.
+This has two problems: (1) modifying a list while iterating over it skips
+elements, and (2) even if it worked, `.remove()` is O(n) so the whole loop
+is O(n^2).
+
+INSTRUCTIONS:
+- Locate remove_negatives in src/.
+- Replace the loop body with a single list comprehension that returns
+  `[n for n in numbers if n >= 0]` (or equivalent).
+- The function signature and docstring (if any) must not change.
+- Do not modify tests.
+
+SUCCESS CRITERIA:
+- Consecutive negatives are all removed correctly.
+- The function body is one return statement.
+- There is no call to `.remove()` anywhere in the file.

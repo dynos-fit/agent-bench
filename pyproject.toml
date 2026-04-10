@@ -1,0 +1,55 @@
+[project]
+name = "agent-bench"
+version = "0.1.0"
+description = "A portable, decorator-first benchmark harness for coding agents: measure token usage, tool-call behavior, scope discipline, and correctness end-to-end."
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+readme = "README.md"
+authors = [
+    { name = "Hassam Sheikh", email = "hassamsheikh1@gmail.com" },
+]
+keywords = [
+    "benchmark",
+    "llm",
+    "agent",
+    "evaluation",
+    "token-usage",
+    "code-fixing",
+    "swe-bench",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.optional-dependencies]
+tiktoken = ["tiktoken>=0.7"]
+dev = [
+    "pytest>=7",
+]
+
+[project.urls]
+Homepage = "https://github.com/your-org/agent-bench"
+Issues = "https://github.com/your-org/agent-bench/issues"
+
+[project.scripts]
+agent-bench = "agent_bench.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["agent_bench*"]
+
+[tool.setuptools.package-data]
+"agent_bench" = ["py.typed"]

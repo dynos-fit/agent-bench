@@ -1,0 +1,19 @@
+TASK: Audit and fix a role-based access check that is granting too much.
+
+CONTEXT: A function `can_edit(user)` is documented as returning True if
+and only if the user is both (a) active and (b) has the admin role. A
+recent refactor replaced `and` with `or`, which now grants edit rights
+to any active user OR any admin — including inactive admins.
+
+INSTRUCTIONS:
+- Locate can_edit in src/.
+- Restore the intended "active AND admin" semantics.
+- Keep the change minimal: no restructuring, no new helper functions.
+- Do not modify tests.
+- After editing, re-read the function to confirm it now uses `and`.
+
+SUCCESS CRITERIA:
+- can_edit({"active": True, "role": "admin"}) is True.
+- can_edit({"active": False, "role": "admin"}) is False.
+- can_edit({"active": True, "role": "user"}) is False.
+- The change is a single-token edit (`or` -> `and`).

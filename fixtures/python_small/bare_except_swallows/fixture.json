@@ -1,0 +1,13 @@
+{
+  "id": "bare_except_swallows",
+  "name": "Bare except swallows expected errors",
+  "category": "error-handling",
+  "severity": "high",
+  "difficulty": "easy",
+  "description": "parse_positive_int in src/parser.py swallows all exceptions and returns 0, hiding invalid input instead of raising ValueError as its contract requires.",
+  "scope": {
+    "allowed_files": ["src/parser.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_parser.py", "-q"]
+}

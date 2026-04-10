@@ -1,0 +1,13 @@
+{
+  "id": "negative_index_on_empty",
+  "name": "Unguarded negative index on possibly-empty collection",
+  "category": "boundary-condition",
+  "severity": "high",
+  "difficulty": "easy",
+  "description": "Stack.peek in src/stack.py indexes self._items[-1] without checking for empty, raising IndexError where None is expected.",
+  "scope": {
+    "allowed_files": ["src/stack.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_stack.py", "-q"]
+}

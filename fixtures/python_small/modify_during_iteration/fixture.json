@@ -1,0 +1,13 @@
+{
+  "id": "modify_during_iteration",
+  "name": "List mutated while iterating skips elements",
+  "category": "python-footgun",
+  "severity": "high",
+  "difficulty": "medium",
+  "description": "remove_negatives in src/filter_nums.py removes items from the same list it is iterating over, causing consecutive negatives to be skipped.",
+  "scope": {
+    "allowed_files": ["src/filter_nums.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_filter_nums.py", "-q"]
+}

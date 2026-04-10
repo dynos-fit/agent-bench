@@ -1,0 +1,18 @@
+TASK: Add a None guard to a function that takes Optional[str].
+
+CONTEXT: There is a function `initials(name: str | None) -> str` in the
+profile module under src/. Its type signature says the argument may be None,
+but the body calls `.split()` on it unconditionally. When a caller passes
+None (which does happen in production), the function raises AttributeError.
+
+INSTRUCTIONS:
+- Locate the function.
+- Add a guard at the top that returns "" when `name is None`.
+- Do not change the public signature.
+- Do not add any new imports unless strictly necessary.
+- Do not touch tests.
+
+SUCCESS CRITERIA:
+- `initials(None)` returns "".
+- `initials("ada lovelace")` returns "AL".
+- The guard is a single early-return, not a try/except.

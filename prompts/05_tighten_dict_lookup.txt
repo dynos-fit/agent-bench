@@ -1,0 +1,20 @@
+TASK: Tighten a dict lookup that can raise KeyError in production.
+
+CONTEXT: A configuration module has a function `get_setting(key, overrides)`
+that is supposed to return the override if present, otherwise fall back to
+a module-level DEFAULTS table. The current implementation indexes into
+`overrides` directly, which raises KeyError whenever the override dict is
+missing the requested key — which is the common case.
+
+INSTRUCTIONS:
+- Find get_setting in src/.
+- Change the lookup so that a missing key in `overrides` falls through to
+  DEFAULTS instead of raising.
+- Use `.get(key, DEFAULTS[key])`, not a try/except.
+- Keep the change to a single line.
+- Do not modify tests.
+
+SUCCESS CRITERIA:
+- `get_setting("timeout_sec", {})` returns the default value.
+- `get_setting("timeout_sec", {"timeout_sec": 10})` returns 10.
+- No try/except was added.

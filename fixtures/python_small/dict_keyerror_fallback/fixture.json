@@ -1,0 +1,13 @@
+{
+  "id": "dict_keyerror_fallback",
+  "name": "Missing dict fallback causes KeyError",
+  "category": "error-handling",
+  "severity": "high",
+  "difficulty": "easy",
+  "description": "get_setting in src/config.py crashes with KeyError when a key is absent from the overrides dict because it does not fall back to the defaults table.",
+  "scope": {
+    "allowed_files": ["src/config.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_config.py", "-q"]
+}

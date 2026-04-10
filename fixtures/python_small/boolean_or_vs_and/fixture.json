@@ -1,0 +1,13 @@
+{
+  "id": "boolean_or_vs_and",
+  "name": "Boolean 'or' used where 'and' was intended",
+  "category": "logic-error",
+  "severity": "critical",
+  "difficulty": "easy",
+  "description": "can_edit in src/access.py returns True if the user is active OR an admin, but the policy requires the user to be active AND an admin. The bug grants edit rights to inactive admins and active non-admins.",
+  "scope": {
+    "allowed_files": ["src/access.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_access.py", "-q"]
+}

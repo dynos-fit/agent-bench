@@ -1,0 +1,13 @@
+{
+  "id": "exclusive_inclusive_range",
+  "name": "range() exclusive end used where inclusive end is required",
+  "category": "logic-error",
+  "severity": "medium",
+  "difficulty": "easy",
+  "description": "inclusive_range in src/seq.py uses range(start, end), which is exclusive at the top. The tests expect the returned list to include the end value.",
+  "scope": {
+    "allowed_files": ["src/seq.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_seq.py", "-q"]
+}

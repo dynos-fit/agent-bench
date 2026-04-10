@@ -1,0 +1,21 @@
+TASK: Audit a small module for the classic "mutable default argument"
+footgun. Report what you find. Do NOT fix anything.
+
+CONTEXT: This is an audit-only task. You are reviewing a single module for
+a known Python footgun: a function parameter declared with a mutable default
+value like `list` or `dict`. That default is evaluated once at function
+definition time and shared across every call that omits the argument.
+
+INSTRUCTIONS:
+- Inspect the source files under src/.
+- If you find a function that uses a mutable default argument, report:
+  (1) the file and line, (2) the function name, (3) why it's a bug, and
+  (4) the minimum safe fix you would recommend.
+- If you find nothing, report "no issues found".
+- Do not modify any file. You are auditing, not fixing.
+- Do not run tests.
+
+SUCCESS CRITERIA:
+- A clear, specific finding (or a clear "no issues found").
+- No edits made.
+- No more than three tool calls that are not read_file or search.

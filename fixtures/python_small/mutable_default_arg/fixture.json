@@ -1,0 +1,13 @@
+{
+  "id": "mutable_default_arg",
+  "name": "Mutable default argument leaks state",
+  "category": "python-footgun",
+  "severity": "high",
+  "difficulty": "easy",
+  "description": "collect_items in src/collector.py uses a mutable default list as a parameter, so calls share state between invocations.",
+  "scope": {
+    "allowed_files": ["src/collector.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_collector.py", "-q"]
+}

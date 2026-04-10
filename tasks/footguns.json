@@ -1,0 +1,12 @@
+{
+  "name": "footguns",
+  "description": "Python-specific footgun subset. Useful for comparing how well a model recognizes language-level traps that pure logic-reasoning doesn't catch.",
+  "fixtures_dir": "fixtures/python_small",
+  "tasks": [
+    "mutable_default_arg",
+    "late_binding_closure",
+    "modify_during_iteration",
+    "integer_division_type",
+    "bare_except_swallows"
+  ]
+}

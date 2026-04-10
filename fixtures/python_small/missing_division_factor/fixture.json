@@ -1,0 +1,13 @@
+{
+  "id": "missing_division_factor",
+  "name": "Missing /2 factor in triangle area",
+  "category": "logic-error",
+  "severity": "high",
+  "difficulty": "easy",
+  "description": "triangle_area in src/geometry.py returns base * height, forgetting the /2 factor. Rectangles still work.",
+  "scope": {
+    "allowed_files": ["src/geometry.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_geometry.py", "-q"]
+}

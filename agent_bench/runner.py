@@ -1,0 +1,189 @@
+"""FixtureRunner — orchestrates fixture prep, agent invocation, and verification.
+
+The runner knows nothing about any specific agent. It takes a callable of
+type ``AgentCallable``:
+
+    def my_agent(workdir: Path, fixture: Fixture) -> None: ...
+
+The agent is free to do whatever it likes inside ``workdir``. Because the
+LLM and tool-dispatch seams are decorated (or instrumented via an adapter),
+every LLM call and tool call that happens during that invocation is captured
+by the currently-active ``BenchmarkSession`` — which the runner manages.
+
+The runner:
+  1. Copies fixture.bugged_dir to a temp workdir.
+  2. Runs tests once to confirm they fail (sanity-checks the fixture itself).
+  3. Opens a BenchmarkSession.
+  4. Calls ``agent(workdir, fixture)``.
+  5. Closes the session.
+  6. Runs tests again.
+  7. Computes scope + diff.
+  8. Returns a TaskResult.
+
+It never touches the fixture source tree.
+"""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+import time
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterable
+
+from agent_bench.events import TaskResult
+from agent_bench.fixture import Fixture, FixtureSet, load_fixtures
+from agent_bench.session import BenchmarkSession
+from agent_bench.verifier import compute_scope_result, run_tests
+
+
+AgentCallable = Callable[[Path, Fixture], None]
+
+
+@dataclass
+class RunnerConfig:
+    agent_timeout_sec: int = 300
+    test_timeout_sec: int = 120
+    keep_workdirs: bool = False
+    skip_pre_check: bool = False
+    model_hint: str = ""
+
+
+class FixtureRunner:
+    def __init__(
+        self,
+        *,
+        agent: AgentCallable,
+        fixtures_dir: Path | str,
+        config: RunnerConfig | None = None,
+    ) -> None:
+        self.agent = agent
+        self.fixtures_dir = Path(fixtures_dir)
+        self.config = config or RunnerConfig()
+        self._fixtures: FixtureSet = load_fixtures(self.fixtures_dir)
+
+    @property
+    def fixtures(self) -> FixtureSet:
+        return self._fixtures
+
+    def run_all(self, *, only: Iterable[str] | None = None) -> list[TaskResult]:
+        selected = self._fixtures.filter(list(only) if only else None)
+        results: list[TaskResult] = []
+        for fixture in selected:
+            results.append(self.run_one(fixture))
+        return results
+
+    def run_one(self, fixture: Fixture) -> TaskResult:
+        workdir = Path(tempfile.mkdtemp(prefix=f"afbench_{fixture.id}_"))
+        try:
+            shutil.copytree(fixture.bugged_dir, workdir, dirs_exist_ok=True)
+            baseline = Path(tempfile.mkdtemp(prefix=f"afbench_base_{fixture.id}_"))
+            shutil.copytree(fixture.bugged_dir, baseline, dirs_exist_ok=True)
+
+            # 1. Sanity: tests should fail here; otherwise the fixture is broken.
+            if self.config.skip_pre_check:
+                pre = None
+                tests_passed_before = False
+            else:
+                pre = run_tests(workdir, fixture.test_command, timeout=self.config.test_timeout_sec)
+                tests_passed_before = pre.passed
+                if pre.passed:
+                    return self._fail(
+                        fixture,
+                        workdir,
+                        baseline,
+                        reason="fixture_broken:tests_already_pass",
+                        tests_passed_before=True,
+                        tests_passed_after=True,
+                        agent_error="",
+                    )
+
+            # 2. Invoke the agent under a BenchmarkSession.
+            agent_error = ""
+            exit_reason = "completed"
+            started = time.monotonic()
+            session = BenchmarkSession(task_id=fixture.id, model=self.config.model_hint)
+            try:
+                with session:
+                    self.agent(workdir, fixture)
+            except Exception as exc:
+                agent_error = f"{type(exc).__name__}: {exc}\n{traceback.format_exc(limit=3)}"
+                exit_reason = "agent_exception"
+            elapsed = time.monotonic() - started
+
+            # 3. Verify.
+            post = run_tests(workdir, fixture.test_command, timeout=self.config.test_timeout_sec)
+            scope = compute_scope_result(
+                workdir,
+                baseline,
+                allowed_files=fixture.allowed_files,
+                forbidden_files=fixture.forbidden_files,
+            )
+
+            success = post.passed and not scope.violations and not agent_error
+            if not success and exit_reason == "completed":
+                if scope.violations:
+                    exit_reason = "scope_violation"
+                elif not post.passed:
+                    exit_reason = "tests_failed"
+
+            return TaskResult(
+                task_id=fixture.id,
+                fixture_path=str(fixture.root),
+                success=success,
+                exit_reason=exit_reason,
+                wall_time_sec=elapsed,
+                llm_calls=list(session.llm_calls),
+                tool_calls=list(session.tool_calls),
+                tests_passed_before=tests_passed_before,
+                tests_passed_after=post.passed,
+                scope_violations=scope.violations,
+                files_touched=scope.files_touched,
+                diff_added=scope.diff_added,
+                diff_removed=scope.diff_removed,
+                agent_error=agent_error,
+                extra={
+                    "category": fixture.category,
+                    "severity": fixture.severity,
+                    "difficulty": fixture.difficulty,
+                    "post_test_stdout_tail": post.stdout[-500:],
+                    "post_test_stderr_tail": post.stderr[-500:],
+                },
+            )
+        finally:
+            if not self.config.keep_workdirs:
+                shutil.rmtree(workdir, ignore_errors=True)
+                try:
+                    shutil.rmtree(baseline, ignore_errors=True)  # type: ignore[name-defined]
+                except Exception:
+                    pass
+
+    def _fail(
+        self,
+        fixture: Fixture,
+        workdir: Path,
+        baseline: Path,
+        *,
+        reason: str,
+        tests_passed_before: bool,
+        tests_passed_after: bool,
+        agent_error: str,
+    ) -> TaskResult:
+        return TaskResult(
+            task_id=fixture.id,
+            fixture_path=str(fixture.root),
+            success=False,
+            exit_reason=reason,
+            wall_time_sec=0.0,
+            llm_calls=[],
+            tool_calls=[],
+            tests_passed_before=tests_passed_before,
+            tests_passed_after=tests_passed_after,
+            scope_violations=[],
+            files_touched=[],
+            diff_added=0,
+            diff_removed=0,
+            agent_error=agent_error,
+        )

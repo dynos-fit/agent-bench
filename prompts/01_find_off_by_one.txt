@@ -1,0 +1,19 @@
+TASK: Find and fix any off-by-one error in the aggregation helpers under src/.
+
+CONTEXT: A Python project with a small src/ directory and a tests/ directory.
+The tests for aggregation helpers are currently failing on lists longer than
+a few elements. A recent commit changed a `range(len(values))` call to
+`range(len(values) - 1)` "to avoid an index error" but nobody checked whether
+that index error was real.
+
+INSTRUCTIONS:
+- Inspect the aggregation module(s) under src/.
+- Identify the loop with the off-by-one defect.
+- Make the minimum change needed to restore correct behavior.
+- Do not modify any tests.
+- Do not touch any file outside src/.
+- When you are done, run the failing tests and return the result.
+
+SUCCESS CRITERIA:
+- The previously failing tests now pass.
+- The diff is limited to one or two lines in one file.

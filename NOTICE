@@ -1,0 +1,32 @@
+agent-bench
+Copyright 2026 Hassam Sheikh
+
+This product includes software developed by Hassam Sheikh and contributors.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not
+use this file except in compliance with the License. You may obtain a copy
+of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+----------------------------------------------------------------------------
+
+The benchmark's metric design borrows concepts from the following public
+research and open-source work. No code is copied; these are credited as
+intellectual influences per Apache-2.0 Section 4(d):
+
+- SWE-Effi: Re-Evaluating Software AI Agent System Effectiveness Under
+  Resource Constraints (Fan et al., arXiv:2509.09853). The "resource AUC",
+  "token snowball index", and "expensive failure ratio" aggregates follow
+  the framing introduced there.
+
+- SWE-bench (Jimenez et al.) and SWE-rebench leaderboards, for the
+  pass-rate + token-cost-per-problem tabular format.
+
+- Aider benchmarks (Aider-AI/aider), for the edit-format-accuracy alongside
+  pass-rate convention.
+
+- MCPAgentBench (arXiv:2512.24565), for the score-per-1k-output-tokens
+  efficiency metric.
+
+- BugsInPy (soarsmu/BugsInPy) and PyResBugs (arXiv:2505.05777), for
+  controlled Python bug fixtures with ground-truth fixes, the approach this
+  project's fixtures/python_small/ directory follows in simplified form.

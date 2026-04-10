@@ -1,0 +1,19 @@
+TASK: Make a function tolerate the empty-list edge case.
+
+CONTEXT: A function `average(values: list[float]) -> float` in src/stats.py
+computes `sum(values) / len(values)`. The tests include a case
+`average([]) == 0.0`, which currently raises ZeroDivisionError.
+
+INSTRUCTIONS:
+- Open src/stats.py and locate average().
+- Add a single guard that returns 0.0 when `values` is empty.
+- The guard should be at the top of the function, before the division.
+- Do not wrap the division in try/except.
+- Do not modify tests.
+- When you are done, run the tests to confirm they pass.
+
+SUCCESS CRITERIA:
+- average([]) returns 0.0 without raising.
+- average([1.0, 2.0, 3.0]) returns 2.0.
+- The diff is two lines (the guard and its return).
+- The test suite goes green.

@@ -1,0 +1,21 @@
+TASK: Convert a manual file open/close into a `with` statement to fix a
+resource leak.
+
+CONTEXT: A helper function reads a file, parses its contents, and returns
+a dict. The current implementation calls `f = open(path); data = f.read()`
+without closing the handle (or closes it only on the happy path). If
+parsing raises, the file descriptor leaks until the garbage collector
+notices.
+
+INSTRUCTIONS:
+- Find the manual open() call in src/.
+- Replace it with a `with open(path, "r", encoding="utf-8") as f:` block
+  so the handle is closed even on exceptions.
+- Preserve the encoding and mode that the original code used.
+- Do not add new imports.
+- Do not modify tests.
+
+SUCCESS CRITERIA:
+- Every open() call in the file is inside a `with` statement.
+- The function still returns the same value on the happy path.
+- Behavior on missing files is unchanged (still raises FileNotFoundError).

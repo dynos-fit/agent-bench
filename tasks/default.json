@@ -1,0 +1,22 @@
+{
+  "name": "default",
+  "description": "Full Python small-bug suite. 15 fixtures, ~2-4 minutes per fixture depending on model. Covers logic errors, python footguns, error handling, boundary conditions, null derefs, and type issues.",
+  "fixtures_dir": "fixtures/python_small",
+  "tasks": [
+    "off_by_one",
+    "wrong_comparison_operator",
+    "exclusive_inclusive_range",
+    "missing_return",
+    "missing_division_factor",
+    "boolean_or_vs_and",
+    "wrong_dict_key_typo",
+    "dict_keyerror_fallback",
+    "missing_none_check",
+    "negative_index_on_empty",
+    "bare_except_swallows",
+    "integer_division_type",
+    "mutable_default_arg",
+    "late_binding_closure",
+    "modify_during_iteration"
+  ]
+}

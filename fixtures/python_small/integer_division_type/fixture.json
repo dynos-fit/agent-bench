@@ -1,0 +1,13 @@
+{
+  "id": "integer_division_type",
+  "name": "True-division where integer division is required",
+  "category": "type-error",
+  "severity": "medium",
+  "difficulty": "easy",
+  "description": "pages_needed in src/pagination.py uses / instead of //, returning a float. Callers that type-check the result against int break.",
+  "scope": {
+    "allowed_files": ["src/pagination.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_pagination.py", "-q"]
+}

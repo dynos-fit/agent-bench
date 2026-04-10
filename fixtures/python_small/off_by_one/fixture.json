@@ -1,0 +1,13 @@
+{
+  "id": "off_by_one",
+  "name": "Off-by-one in range loop",
+  "category": "logic-error",
+  "severity": "high",
+  "difficulty": "easy",
+  "description": "sum_positive_at_even_indices in src/aggregate.py misses the final element because range(len(values) - 1) stops one short of the end.",
+  "scope": {
+    "allowed_files": ["src/aggregate.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_aggregate.py", "-q"]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "missing_none_check",
+  "name": "Missing None guard on Optional input",
+  "category": "null-dereference",
+  "severity": "high",
+  "difficulty": "easy",
+  "description": "initials in src/profile.py calls name.split() without checking for None, so passing None raises AttributeError instead of returning the empty string.",
+  "scope": {
+    "allowed_files": ["src/profile.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_profile.py", "-q"]
+}

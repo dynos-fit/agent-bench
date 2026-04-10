@@ -1,0 +1,13 @@
+{
+  "id": "late_binding_closure",
+  "name": "Late-binding closure captures loop variable by reference",
+  "category": "python-footgun",
+  "severity": "high",
+  "difficulty": "medium",
+  "description": "make_handlers in src/callbacks.py builds a list of lambdas inside a for loop. Each lambda captures `action` by reference, so every returned callable sees the last loop value.",
+  "scope": {
+    "allowed_files": ["src/callbacks.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_callbacks.py", "-q"]
+}

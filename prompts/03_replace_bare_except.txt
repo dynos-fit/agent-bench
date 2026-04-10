@@ -1,0 +1,20 @@
+TASK: Replace a bare `except:` that is swallowing expected errors.
+
+CONTEXT: A parser function is documented to raise ValueError on invalid
+input, but a well-meaning defensive wrapper caught all exceptions and
+returned a default value. The contract is now silently violated and
+callers can no longer distinguish "bad input" from "default applied".
+
+INSTRUCTIONS:
+- Find the bare except clause inside src/.
+- Either remove the try/except entirely (if the wrapped call already raises
+  the right exception), or narrow it to the specific exceptions that are
+  actually recoverable.
+- Preserve the ValueError contract. Invalid input must raise ValueError.
+- Do not add new logging, new dependencies, or new helper functions.
+- Do not modify tests.
+
+SUCCESS CRITERIA:
+- Valid input still returns the parsed value.
+- Invalid input raises ValueError.
+- The bare `except:` no longer appears anywhere in the file.

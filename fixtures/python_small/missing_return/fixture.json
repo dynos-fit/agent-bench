@@ -1,0 +1,13 @@
+{
+  "id": "missing_return",
+  "name": "Function falls through without returning",
+  "category": "logic-error",
+  "severity": "medium",
+  "difficulty": "easy",
+  "description": "classify_score in src/classifier.py has an if/elif chain that falls through without returning a value for scores >= 90, yielding None where 'A' is expected.",
+  "scope": {
+    "allowed_files": ["src/classifier.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_classifier.py", "-q"]
+}

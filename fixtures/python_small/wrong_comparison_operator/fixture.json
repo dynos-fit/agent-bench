@@ -1,0 +1,13 @@
+{
+  "id": "wrong_comparison_operator",
+  "name": "Wrong comparison operator on boundary",
+  "category": "logic-error",
+  "severity": "medium",
+  "difficulty": "easy",
+  "description": "is_fever in src/temperature.py uses > instead of >= on the 38.0 threshold, so 38.0 is incorrectly reported as not feverish.",
+  "scope": {
+    "allowed_files": ["src/temperature.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_temperature.py", "-q"]
+}

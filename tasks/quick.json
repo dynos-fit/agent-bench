@@ -1,0 +1,12 @@
+{
+  "name": "quick",
+  "description": "5-fixture fast sanity run. Hits one easy representative from each major category. Useful for CI or to validate a model/config change without burning the full budget.",
+  "fixtures_dir": "fixtures/python_small",
+  "tasks": [
+    "off_by_one",
+    "missing_return",
+    "missing_none_check",
+    "boolean_or_vs_and",
+    "bare_except_swallows"
+  ]
+}

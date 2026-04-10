@@ -1,0 +1,13 @@
+{
+  "id": "wrong_dict_key_typo",
+  "name": "Typo in dict key",
+  "category": "logic-error",
+  "severity": "high",
+  "difficulty": "easy",
+  "description": "format_user in src/user.py reads user['user_name'] but the data uses the key 'username'. Every call raises KeyError.",
+  "scope": {
+    "allowed_files": ["src/user.py"],
+    "forbidden_files": ["tests/"]
+  },
+  "test_command": ["python3", "-m", "pytest", "tests/test_user.py", "-q"]
+}

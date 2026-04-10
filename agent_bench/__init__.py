@@ -20,6 +20,10 @@ The public API is intentionally tiny:
         FixtureRunner,
         record_llm_call,
         record_tool_call,
+        traced,
+        apply_patch_specs,
+        load_patch_specs,
+        read_trace_events,
     )
 """
 
@@ -31,6 +35,7 @@ from agent_bench.decorators import (
     trace_tool,
 )
 from agent_bench.events import LLMCallEvent, TaskResult, ToolCallEvent
+from agent_bench.instrumentation import apply_patch_specs, load_patch_specs, read_trace_events, traced
 from agent_bench.runner import AgentCallable, FixtureRunner
 from agent_bench.session import BenchmarkSession, current_session
 
@@ -45,6 +50,10 @@ __all__ = [
     "current_session",
     "record_llm_call",
     "record_tool_call",
+    "traced",
+    "apply_patch_specs",
+    "load_patch_specs",
+    "read_trace_events",
     "trace_llm",
     "trace_tool",
 ]

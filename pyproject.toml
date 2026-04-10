@@ -53,3 +53,7 @@ include = ["agent_bench*"]
 
 [tool.setuptools.package-data]
 "agent_bench" = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["fixtures", "reports"]

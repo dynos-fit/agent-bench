@@ -8,7 +8,7 @@ discipline, and correctness** — end to end, through a real agent loop.
 > BugsInPy, Defects4J) either measure pass rate only, require heavy Docker
 > infrastructure, or force you to rewrite your agent around their runner.
 > `agent-bench` takes the opposite approach: **your agent stays unchanged**;
-> you add two decorators (or use a zero-touch adapter), drop in fixtures, and
+> you add two decorators (or use a zero-touch adapter or runtime patch layer), drop in fixtures, and
 > the harness captures every LLM call and every tool dispatch that happens
 > inside a controlled bug-fixing scenario.
 
@@ -47,6 +47,47 @@ from agent_bench import record_llm_call, record_tool_call
 record_llm_call(prompt=p, response=r, model="claude-haiku")
 record_tool_call(name="read_file", args_repr="{path}")
 ```
+
+## Runtime patch mode for untouched codebases
+
+If you do not want to edit the target repo at all, `agent-bench` also ships a
+generic runtime patch layer under `agent_bench.instrumentation`.
+
+You describe seams with `module:path` targets, then launch the target module
+or script through the bootstrap runner. Every wrapped call is written to a
+JSONL trace file.
+
+Patch config example:
+
+```json
+{
+  "patches": [
+    {
+      "target": "my_agent.llm_client:call_model",
+      "name": "llm_call",
+      "event_type": "llm",
+      "usage_extractor": "openai"
+    },
+    {
+      "target": "my_agent.dispatch:run_tool",
+      "name": "tool_dispatch",
+      "event_type": "tool"
+    }
+  ]
+}
+```
+
+Bootstrap example:
+
+```bash
+python -m agent_bench.instrumentation.bootstrap \
+    --trace-file /tmp/agent-trace.jsonl \
+    --patch-config patch_config.json \
+    --module my_agent.cli -- --root /path/to/repo
+```
+
+This is the cleanest option when you are benchmarking someone else's agent and
+want to keep their codebase pristine.
 
 ## Zero-touch adapter for this repo
 
@@ -105,6 +146,7 @@ agent-bench/
 │   ├── events.py            # LLMCallEvent, ToolCallEvent, TaskResult
 │   ├── tokens.py            # tiktoken (optional) + char/4 fallback
 │   ├── fixture.py           # Fixture loader
+│   ├── instrumentation/     # runtime patch/bootstrap helpers
 │   ├── verifier.py          # run_tests + scope/diff verification
 │   ├── metrics.py           # SWE-Effi-style aggregates + pricing
 │   ├── runner.py            # FixtureRunner
@@ -322,8 +364,8 @@ The benchmark's metric set and fixture approach were informed by:
 
 What `agent-bench` adds on top of those is the decorator-first
 instrumentation model: your agent code doesn't need to know this benchmark
-exists. Two decorators, one adapter, or a pair of manual `record_*` calls
-is the full integration surface.
+exists. Two decorators, one adapter, a runtime patch config, or a pair of
+manual `record_*` calls is the full integration surface.
 
 ## What this benchmark is **not**
 

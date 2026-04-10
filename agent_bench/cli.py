@@ -152,7 +152,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 def _auto_output_dir(adapter: str) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return Path("benchmark") / "reports" / f"{adapter}-{stamp}"
+    return Path("reports") / f"{adapter}-{stamp}"
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -38,8 +38,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/your-org/agent-bench"
-Issues = "https://github.com/your-org/agent-bench/issues"
+Homepage = "https://github.com/dynos-fit/agent-bench"
+Issues = "https://github.com/dynos-fit/agent-bench/issues"
 
 [project.scripts]
 agent-bench = "agent_bench.cli:main"

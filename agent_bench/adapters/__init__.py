@@ -2,9 +2,15 @@
 
 An adapter exposes two things:
 
-  - ``install()`` — idempotently instruments the target codebase, e.g. by
-    monkey-patching its LLM seam and tool dispatcher with the
-    ``trace_llm`` / ``trace_tool`` decorators. Safe to call multiple times.
+  - ``install()`` — **REQUIRED** if the adapter patches anything (e.g.
+    monkey-patches the target codebase's LLM seam or tool dispatcher with
+    the ``trace_llm`` / ``trace_tool`` decorators). The ``agent-bench run``
+    CLI (``agent_bench.cli._cmd_run``) calls ``install()`` exactly once per
+    process, before the first ``build_agent(...)`` call or runpy invocation.
+    Authors MUST make ``install()`` idempotent: users may invoke the CLI
+    multiple times within a single Python process (pytest sessions,
+    interactive REPL, long-lived orchestrators), so calling ``install()``
+    more than once must be safe and must not re-wrap already-patched seams.
   - ``build_agent(...) -> AgentCallable`` — returns a callable of shape
     ``(workdir: Path, fixture: Fixture) -> None`` that the FixtureRunner
     will invoke once per task.

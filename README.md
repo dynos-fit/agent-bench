@@ -120,13 +120,19 @@ Spec fields:
 python -m agent_bench run \
     --adapter example_adapter \
     --patch-config patch_config.json \
+    --module my_agent.cli \
     --model claude-haiku
 ```
 
-The patch is applied inside each fixture's `BenchmarkSession` and restored
-before the session exits, so events land in `run.json` alongside everything
-else. A missing or unreadable patch config exits with code 2 before the
-fixture loop starts.
+`--module` is what actually points the run at real target code:
+`example_adapter`'s `install()` is a no-op, so `--adapter example_adapter
+--patch-config ...` on its own does not benchmark any external target.
+Pair it with `--module <target_module>` (or `--script <path>`) to execute
+the target under each fixture's `BenchmarkSession`, optionally forwarding
+trailing arguments after `--`. The patch is applied inside the session
+and restored before it exits, so events land in `run.json` alongside
+everything else. A missing or unreadable patch config exits with code 2
+before the fixture loop starts.
 
 ### Or from Python
 
@@ -352,28 +358,35 @@ diff. No magic, no LLM judges — the test command is the oracle.
 # List available fixtures:
 python -m agent_bench list
 
-# Run the default set against your own agent (drive it from Python — see
-# the FixtureRunner snippet in the next section):
-python -m agent_bench run \
-    --adapter example_adapter \
-    --model claude-haiku \
-    --max-steps 12 \
-    --output reports/run-$(date +%Y%m%dT%H%M%SZ)
-
-# Same, but with a runtime patch config that wraps an untouched target's
-# LLM seam at runtime (Option 3):
+# Run the default set against an external target module, wrapping its LLM
+# seam at runtime via --patch-config (Option 3). --module points the run
+# at real target code; example_adapter's install() is a no-op, so the
+# adapter flag alone does not benchmark anything external:
 python -m agent_bench run \
     --adapter example_adapter \
     --patch-config patch_config.json \
+    --module my_agent.cli \
+    --model claude-haiku \
+    --max-steps 12 \
+    --output reports/run-$(date +%Y%m%dT%H%M%SZ) \
+    -- --root <target_workdir>
+
+# Or point at a script file instead of a module:
+python -m agent_bench run \
+    --adapter example_adapter \
+    --patch-config patch_config.json \
+    --script path/to/my_agent/entry.py \
     --model claude-haiku
 
 # Re-render a run.json as markdown:
 python -m agent_bench report reports/run-.../run.json
 ```
 
-`--patch-config` is validated before the fixture loop runs. A missing file
-exits with code 2 and prints a clear error; a bad JSON payload fails fast
-on the first fixture.
+Anything after a trailing `--` is forwarded verbatim to the target's
+`sys.argv` inside each fixture's `BenchmarkSession`. `--patch-config` is
+validated before the fixture loop runs: a missing file exits with code 2
+and prints a clear error; a bad JSON payload fails fast on the first
+fixture.
 
 ### From Python, with a custom agent
 

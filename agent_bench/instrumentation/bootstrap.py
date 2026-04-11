@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import runpy
 import sys
 from pathlib import Path
 
+from agent_bench.instrumentation._runpy import run_target
 from agent_bench.instrumentation.core import apply_patch_specs, load_patch_specs
 from agent_bench.session import BenchmarkSession
 
@@ -58,13 +58,11 @@ def main(argv: list[str] | None = None) -> int:
             patch_handles = apply_patch_specs(specs)
             try:
                 try:
-                    if args.module:
-                        sys.argv = [args.module, *extra_args]
-                        runpy.run_module(args.module, run_name="__main__")
-                    else:
-                        script_path = str(Path(args.script).resolve())
-                        sys.argv = [script_path, *extra_args]
-                        runpy.run_path(script_path, run_name="__main__")
+                    run_target(
+                        module=args.module or None,
+                        script=args.script or None,
+                        target_argv=extra_args,
+                    )
                 except SystemExit as exc:
                     # Normal exit from target — honor its code but don't crash.
                     exit_code = int(exc.code) if isinstance(exc.code, int) else (0 if exc.code is None else 1)

@@ -18,11 +18,13 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from agent_bench.fixture import load_fixtures
+from agent_bench.instrumentation._runpy import run_target
 from agent_bench.metrics import DEFAULT_PRICING, summarize
 from agent_bench.reporter import write_report
 from agent_bench.runner import FixtureRunner, RunnerConfig
@@ -57,9 +59,23 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"error: adapter {args.adapter!r} not found ({exc})", file=sys.stderr)
         return 2
 
-    if not hasattr(adapter, "build_agent"):
+    if args.module and args.script:
+        print("error: --module and --script are mutually exclusive", file=sys.stderr)
+        return 2
+
+    if not (args.module or args.script) and not hasattr(adapter, "build_agent"):
         print(f"error: adapter {args.adapter!r} has no build_agent()", file=sys.stderr)
         return 2
+
+    if hasattr(adapter, "install"):
+        adapter.install()
+
+    if args.adapter == "example_adapter" and not args.patch_config:
+        print(
+            "warning: --adapter example_adapter has a no-op install() and no "
+            "--patch-config; the run will likely capture zero events",
+            file=sys.stderr,
+        )
 
     patch_config_path = None
     if args.patch_config:
@@ -77,13 +93,38 @@ def _cmd_run(args: argparse.Namespace) -> int:
             )
             return 2
 
-    # The adapter installs its tracer hooks at import time. It then returns
-    # an AgentCallable shaped (workdir, fixture) -> None.
-    agent = adapter.build_agent(
-        model=args.model or None,
-        max_steps=args.max_steps,
-        timeout=args.timeout,
-    )
+    # install() has already been called above. Build the AgentCallable:
+    # either a runpy-based closure (if --module/--script was set) or the
+    # adapter's own build_agent() return value.
+    if args.module or args.script:
+        stripped_target_args = list(args.target_args or [])
+        if stripped_target_args and stripped_target_args[0] == "--":
+            stripped_target_args = stripped_target_args[1:]
+
+        def runpy_agent(workdir: Path, fixture) -> None:
+            prior_cwd = os.getcwd()
+            try:
+                os.chdir(workdir)
+                try:
+                    run_target(
+                        module=args.module or None,
+                        script=args.script or None,
+                        target_argv=list(stripped_target_args),
+                    )
+                except SystemExit:
+                    # Target exited cleanly; treat as successful completion and
+                    # let the runner observe whatever events were captured.
+                    pass
+            finally:
+                os.chdir(prior_cwd)
+
+        agent = runpy_agent
+    else:
+        agent = adapter.build_agent(
+            model=args.model or None,
+            max_steps=args.max_steps,
+            timeout=args.timeout,
+        )
 
     runner = FixtureRunner(
         agent=agent,
@@ -189,6 +230,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--patch-config",
         default="",
         help="JSON patch config for runtime instrumentation (applied during the session)",
+    )
+    p_run.add_argument("--module", default="", help="Python module to run via runpy (e.g. my_agent)")
+    p_run.add_argument("--script", default="", help="Python script path to run via runpy")
+    p_run.add_argument(
+        "target_args",
+        nargs=argparse.REMAINDER,
+        default=[],
+        help="Arguments forwarded to the target module/script (after --)",
     )
     p_run.set_defaults(func=_cmd_run)
 

@@ -17,8 +17,6 @@ import json
 import sys
 import uuid
 from pathlib import Path
-from typing import Callable
-
 import pytest
 
 from agent_bench import cli
@@ -180,18 +178,32 @@ def test_cmd_run_with_module_and_patch_config_captures_events(
 ) -> None:
     """End-to-end: --module + --patch-config via the CLI must capture events.
 
-    Writes a throwaway target module that exposes fake_llm_call, a matching
-    patch config JSON, and a synthetic fail-red fixture. Invokes cli.main()
-    through the runpy path, reads the produced run.json, and asserts that at
-    least one result row has non-zero steps or total_tokens — proving the
-    runpy path drove the patched fake_llm_call and BenchmarkSession captured
-    the event.
+    Uses a cross-module pattern that mirrors real-world adapter usage: a
+    sibling ``llm_client_<uid>`` module exposes ``fake_llm_call``, and the
+    target module ``target_pkg_<uid>`` imports it and calls it from its
+    ``__main__`` block. The patch config targets the sibling module. This is
+    the natural shape for agent-bench: adapters patch functions in
+    dependencies (external SDKs), not functions in the target's own source.
+    When ``runpy.run_module`` re-executes the target in a fresh namespace,
+    the target's ``import llm_client_<uid>`` goes through ``sys.modules`` and
+    resolves to the already-patched module, so the traced wrapper fires.
+
+    Writes the sibling + target + matching patch config JSON + a synthetic
+    fail-red fixture. Invokes cli.main() through the runpy path, reads the
+    produced run.json, and asserts that at least one result row has non-zero
+    steps or total_tokens — proving the runpy path drove the patched
+    fake_llm_call and BenchmarkSession captured the event.
     """
     uid = uuid.uuid4().hex[:8]
+    client_name = f"llm_client_{uid}"
     target_name = f"target_pkg_{uid}"
 
-    target_path = tmp_path / f"{target_name}.py"
-    target_path.write_text(
+    # Sibling module — this is what --patch-config targets. apply_patch_specs
+    # rewrites llm_client_<uid>.fake_llm_call to a traced wrapper on the
+    # cached sys.modules entry. runpy never re-executes this module, so the
+    # rewrite survives.
+    client_path = tmp_path / f"{client_name}.py"
+    client_path.write_text(
         "class _R:\n"
         "    def __init__(self):\n"
         "        self.input_tokens = 5\n"
@@ -199,10 +211,20 @@ def test_cmd_run_with_module_and_patch_config_captures_events(
         "        self.content = 'captured'\n"
         "\n"
         "def fake_llm_call(prompt='hi'):\n"
-        "    return _R()\n"
+        "    return _R()\n",
+        encoding="utf-8",
+    )
+
+    # Target module — run under runpy.run_module. Imports the sibling and
+    # calls it from __main__. The qualified `client.fake_llm_call(...)` lookup
+    # resolves to sys.modules[client_name].fake_llm_call at call time, which
+    # is the patched wrapper.
+    target_path = tmp_path / f"{target_name}.py"
+    target_path.write_text(
+        f"import {client_name} as client\n"
         "\n"
         "if __name__ == '__main__':\n"
-        "    fake_llm_call(prompt='e2e')\n",
+        "    client.fake_llm_call(prompt='e2e')\n",
         encoding="utf-8",
     )
 
@@ -211,7 +233,7 @@ def test_cmd_run_with_module_and_patch_config_captures_events(
         json.dumps(
             [
                 {
-                    "target": f"{target_name}:fake_llm_call",
+                    "target": f"{client_name}:fake_llm_call",
                     "name": "llm_call",
                     "event_type": "llm",
                     "usage_extractor": "anthropic",
@@ -224,7 +246,8 @@ def test_cmd_run_with_module_and_patch_config_captures_events(
     fixtures_root = tmp_path / "fixtures"
     _make_failred_fixture(fixtures_root, "fx1")
 
-    # Put tmp_path on sys.path so `runpy.run_module(target_name)` can import it.
+    # Put tmp_path on sys.path so `import llm_client_<uid>` and
+    # `runpy.run_module(target_name)` can both find the modules.
     monkeypatch.syspath_prepend(str(tmp_path))
 
     try:
@@ -269,6 +292,7 @@ def test_cmd_run_with_module_and_patch_config_captures_events(
         )
     finally:
         sys.modules.pop(target_name, None)
+        sys.modules.pop(client_name, None)
 
 
 # ---------------------------------------------------------------------------

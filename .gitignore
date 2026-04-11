@@ -62,3 +62,7 @@ Thumbs.db
 # Benchmark artifacts — keep the directory, ignore generated runs
 reports/*
 !reports/.gitkeep
+
+# Agent tooling local state
+.claude/
+.dynos/

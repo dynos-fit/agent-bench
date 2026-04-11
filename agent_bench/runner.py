@@ -49,6 +49,7 @@ class RunnerConfig:
     keep_workdirs: bool = False
     skip_pre_check: bool = False
     model_hint: str = ""
+    patch_config_path: Path | None = None
 
 
 class FixtureRunner:
@@ -107,7 +108,22 @@ class FixtureRunner:
             session = BenchmarkSession(task_id=fixture.id, model=self.config.model_hint)
             try:
                 with session:
-                    self.agent(workdir, fixture)
+                    patch_handles: list = []
+                    try:
+                        if self.config.patch_config_path is not None:
+                            from agent_bench.instrumentation.core import (
+                                apply_patch_specs,
+                                load_patch_specs,
+                            )
+                            specs = load_patch_specs(self.config.patch_config_path)
+                            patch_handles = apply_patch_specs(specs)
+                        self.agent(workdir, fixture)
+                    finally:
+                        for handle in reversed(patch_handles):
+                            try:
+                                handle.restore()
+                            except Exception:
+                                pass
             except Exception as exc:
                 agent_error = f"{type(exc).__name__}: {exc}\n{traceback.format_exc(limit=3)}"
                 exit_reason = "agent_exception"

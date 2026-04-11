@@ -25,10 +25,11 @@ def run_target(
         if module:
             sys.argv = [module, *target_argv]
             runpy.run_module(module, run_name="__main__")
-        else:
-            assert script is not None
+        elif script:
             resolved = str(Path(script).resolve())
             sys.argv = [resolved, *target_argv]
             runpy.run_path(resolved, run_name="__main__")
+        else:
+            raise ValueError("run_target requires exactly one of module or script")
     finally:
         sys.argv = original_argv

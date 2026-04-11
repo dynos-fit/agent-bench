@@ -23,6 +23,10 @@ import time
 from typing import Any, Callable
 
 from agent_bench.events import LLMCallEvent, ToolCallEvent
+from agent_bench.instrumentation._record import (
+    build_and_record_llm,
+    build_and_record_tool,
+)
 from agent_bench.session import BenchmarkSession, current_session
 from agent_bench.tokens import count_tokens
 
@@ -158,50 +162,31 @@ def trace_llm(
                 raise
             finally:
                 elapsed = time.monotonic() - started
-                try:
-                    prompt_text = prompt_from(args, kwargs, result) or ""
-                    response_text = response_from(args, kwargs, result) or ""
-                    if model_from is not None:
-                        model = str(model_from(args, kwargs, result) or "")
-                    else:
-                        model = str(kwargs.get("model") or session.model or "")
-                    hint = tokenizer_hint or model
-                    in_tokens, tokenizer = count_tokens(prompt_text, model_hint=hint)
-                    out_tokens, _ = count_tokens(response_text, model_hint=hint)
-                    returncode = returncode_from(args, kwargs, result) if result is not None else 1
-                    event = LLMCallEvent(
-                        step=session.next_step(),
-                        task_id=session.task_id,
-                        model=model,
-                        prompt_chars=len(prompt_text),
-                        response_chars=len(response_text),
-                        input_tokens=in_tokens,
-                        output_tokens=out_tokens,
-                        total_tokens=in_tokens + out_tokens,
-                        tokenizer=tokenizer,
-                        wall_time_sec=elapsed,
-                        returncode=returncode,
-                        error=error,
-                    )
-                    session.record_llm(event)
-                except Exception as record_exc:  # pragma: no cover - defensive
-                    # Never let instrumentation break the agent.
-                    session.record_llm(
-                        LLMCallEvent(
-                            step=session.next_step(),
-                            task_id=session.task_id,
-                            model=str(kwargs.get("model") or ""),
-                            prompt_chars=0,
-                            response_chars=0,
-                            input_tokens=0,
-                            output_tokens=0,
-                            total_tokens=0,
-                            tokenizer="error",
-                            wall_time_sec=elapsed,
-                            returncode=1,
-                            error=f"tracer_error: {record_exc}",
-                        )
-                    )
+                prompt_text = prompt_from(args, kwargs, result) or ""
+                response_text = response_from(args, kwargs, result) or ""
+                if model_from is not None:
+                    model = str(model_from(args, kwargs, result) or "")
+                else:
+                    model = str(kwargs.get("model") or session.model or "")
+                hint = tokenizer_hint or model
+                returncode = (
+                    returncode_from(args, kwargs, result)
+                    if result is not None
+                    else (1 if error else 0)
+                )
+                build_and_record_llm(
+                    session,
+                    prompt_text=prompt_text,
+                    response_text=response_text,
+                    # NOTE: pass ``hint`` (tokenizer_hint or model) so the helper
+                    # uses it both for count_tokens(model_hint=...) and as the
+                    # LLMCallEvent.model field. When tokenizer_hint is empty
+                    # (the default), hint == model and this is a no-op.
+                    model=hint,
+                    elapsed=elapsed,
+                    error=error,
+                    returncode=returncode,
+                )
 
         return wrapper
 
@@ -252,25 +237,22 @@ def trace_tool(
                 raise
             finally:
                 elapsed = time.monotonic() - started
-                try:
-                    name = str(name_from(args, kwargs, result) or "unknown")
-                    args_repr = str(args_repr_from(args, kwargs, result) or "")
-                    result_str = result_from(args, kwargs, result) if result is not None else ""
-                    if ok_from is not None:
-                        ok = bool(ok_from(args, kwargs, result))
-                    event = ToolCallEvent(
-                        step=session._step,  # piggyback on the current LLM step
-                        task_id=session.task_id,
-                        name=name,
-                        args_repr=args_repr,
-                        result_chars=len(result_str),
-                        wall_time_sec=elapsed,
-                        ok=ok and not error,
-                        error=error,
-                    )
-                    session.record_tool(event)
-                except Exception:  # pragma: no cover - defensive
-                    pass
+                name = str(name_from(args, kwargs, result) or "unknown")
+                args_repr = str(args_repr_from(args, kwargs, result) or "")
+                result_str = (
+                    result_from(args, kwargs, result) if result is not None else ""
+                )
+                if ok_from is not None:
+                    ok = bool(ok_from(args, kwargs, result))
+                build_and_record_tool(
+                    session,
+                    name=name,
+                    args_repr=args_repr,
+                    result_str=result_str if isinstance(result_str, str) else str(result_str),
+                    elapsed=elapsed,
+                    ok=ok and not error,
+                    error=error,
+                )
 
         return wrapper
 

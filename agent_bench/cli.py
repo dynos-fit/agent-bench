@@ -66,6 +66,22 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"error: adapter {args.adapter!r} has no build_agent()", file=sys.stderr)
         return 2
 
+    patch_config_path = None
+    if args.patch_config:
+        patch_config_path = Path(args.patch_config)
+        if not patch_config_path.exists():
+            print(
+                f"error: --patch-config file not found: {patch_config_path}",
+                file=sys.stderr,
+            )
+            return 2
+        if not patch_config_path.is_file():
+            print(
+                f"error: --patch-config path is not a regular file: {patch_config_path}",
+                file=sys.stderr,
+            )
+            return 2
+
     # The adapter installs its tracer hooks at import time. It then returns
     # an AgentCallable shaped (workdir, fixture) -> None.
     agent = adapter.build_agent(
@@ -82,6 +98,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             test_timeout_sec=args.test_timeout,
             keep_workdirs=args.keep_workdirs,
             model_hint=args.model or "",
+            patch_config_path=patch_config_path,
         ),
     )
 
@@ -173,6 +190,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--timeout", type=int, default=300)
     p_run.add_argument("--test-timeout", type=int, default=120)
     p_run.add_argument("--keep-workdirs", action="store_true")
+    p_run.add_argument(
+        "--patch-config",
+        default="",
+        help="JSON patch config for runtime instrumentation (applied during the session)",
+    )
     p_run.set_defaults(func=_cmd_run)
 
     p_report = subs.add_parser("report", help="Re-render a run.json")

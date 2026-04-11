@@ -1,18 +1,36 @@
 # agent-bench
 
-A portable, **decorator-first** benchmark harness for coding agents that
+A portable, **session-first** benchmark harness for coding agents that
 measures **token usage, tool-call behavior, step count, wall time, scope
 discipline, and correctness** — end to end, through a real agent loop.
 
 > Most existing benchmarks (SWE-bench, Aider polyglot, MCPAgentBench,
 > BugsInPy, Defects4J) either measure pass rate only, require heavy Docker
 > infrastructure, or force you to rewrite your agent around their runner.
-> `agent-bench` takes the opposite approach: **your agent stays unchanged**;
-> you add two decorators (or use a zero-touch adapter or runtime patch layer), drop in fixtures, and
-> the harness captures every LLM call and every tool dispatch that happens
-> inside a controlled bug-fixing scenario.
+> `agent-bench` takes the opposite approach: **your agent stays unchanged**.
+> Add two decorators, drop in a JSON patch config, or write a tiny adapter —
+> whichever fits — and the harness captures every LLM call and every tool
+> dispatch that happens inside a controlled bug-fixing scenario.
 
-## The two decorators, in full
+## Four ways to instrument
+
+`agent-bench` has one core idea — every LLM call and every tool dispatch is
+recorded into a `BenchmarkSession` as a canonical `LLMCallEvent` or
+`ToolCallEvent` — and four integration surfaces on top of it. Pick the one
+that fits your codebase; metrics, reports, and scoring don't care which.
+
+| Option | Edit agent source? | Best for |
+|---|---|---|
+| [Decorators](#option-1--the-two-decorators) (`@trace_llm`, `@trace_tool`) | Yes (two lines) | Your own agent. Cleanest. |
+| [Manual hooks](#option-2--manual-recording) (`record_llm_call` / `record_tool_call`) | Yes (imperative) | When the seam is deep in a third-party library. |
+| [Runtime patches](#option-3--runtime-patch-for-untouched-codebases) (JSON config) | **No** | Benchmarking someone else's agent without editing it. |
+| [Adapters](#option-4--zero-touch-adapter-for-this-repo) (in-repo module) | No | Packaging a one-command CLI run around a specific target. |
+
+All four paths populate the same events through the same
+`BenchmarkSession`, flow into the same `TaskResult`, and produce the same
+`run.json` / `summary.md` output.
+
+## Option 1 — The two decorators
 
 ```python
 from agent_bench import trace_llm, trace_tool
@@ -39,25 +57,31 @@ If your call seams are shaped oddly, override the extractors:
 def chat(messages, *, model): ...
 ```
 
-If you can't decorate at all — e.g. the call is deep in a third-party
-library — use the manual hooks from inside a session:
+## Option 2 — Manual recording
+
+When you can't decorate at all — e.g. the call lives inside a third-party
+library you don't want to wrap — use the manual hooks from inside a session:
 
 ```python
 from agent_bench import record_llm_call, record_tool_call
+
 record_llm_call(prompt=p, response=r, model="claude-haiku")
 record_tool_call(name="read_file", args_repr="{path}")
 ```
 
-## Runtime patch mode for untouched codebases
+Both are no-ops outside a session, so they're safe to leave in production
+code.
 
-If you do not want to edit the target repo at all, `agent-bench` also ships a
-generic runtime patch layer under `agent_bench.instrumentation`.
+## Option 3 — Runtime patch for untouched codebases
 
-You describe seams with `module:path` targets, then launch the target module
-or script through the bootstrap runner. Every wrapped call is written to a
-JSONL trace file.
+If the target repo can't be edited at all, describe its seams in a JSON
+config and `agent-bench` rewrites the target functions at runtime. Inside a
+session, every patched call produces a canonical `LLMCallEvent` /
+`ToolCallEvent` that flows into `TaskResult`, `run.json`, and `summary.md`
+exactly like a decorated call. The JSON patch config is the only surface
+that touches the target's code.
 
-Patch config example:
+### Patch config
 
 ```json
 {
@@ -66,7 +90,9 @@ Patch config example:
       "target": "my_agent.llm_client:call_model",
       "name": "llm_call",
       "event_type": "llm",
-      "usage_extractor": "openai"
+      "usage_extractor": "openai",
+      "prompt_arg": "prompt",
+      "response_from": "content"
     },
     {
       "target": "my_agent.dispatch:run_tool",
@@ -77,19 +103,82 @@ Patch config example:
 }
 ```
 
-Bootstrap example:
+Spec fields:
+
+| field | purpose |
+|---|---|
+| `target` | `module:attribute` — the callable to wrap. Dotted attribute chains supported (`pkg.mod:Class.method`). |
+| `name` | Label recorded on the event. Defaults to `target`. |
+| `event_type` | `"llm"` or `"tool"` — picks `LLMCallEvent` vs `ToolCallEvent`. Omit for debug-only JSONL. |
+| `usage_extractor` | `"openai"`, `"anthropic"`, or `"generic_dict"`. When set, the tracer prefers the SDK's own `usage` counts and tags the event's `tokenizer` field with `sdk:openai` / `sdk:anthropic` / `sdk:generic_dict`. |
+| `prompt_arg` | String (kwarg name) or int (positional index) — which arg holds the prompt text. Optional; falls back to duck-typed defaults (`kwargs["prompt"]`, `args[0]`, `messages[-1]["content"]`). |
+| `response_from` | Attribute name on the result that holds the response text (e.g. `"content"`, `"text"`, `"stdout"`). Optional; falls back to duck-typed lookups. |
+
+### Plumbed through the CLI (recommended)
+
+```bash
+python -m agent_bench run \
+    --adapter autofix_standalone \
+    --patch-config patch_config.json \
+    --model claude-haiku
+```
+
+The patch is applied inside each fixture's `BenchmarkSession` and restored
+before the session exits, so events land in `run.json` alongside everything
+else. A missing or unreadable patch config exits with code 2 before the
+fixture loop starts.
+
+### Or from Python
+
+```python
+from pathlib import Path
+from agent_bench.runner import FixtureRunner, RunnerConfig
+
+runner = FixtureRunner(
+    agent=my_agent,
+    fixtures_dir="fixtures/python_small",
+    config=RunnerConfig(patch_config_path=Path("patch_config.json")),
+)
+results = runner.run_all()
+```
+
+### Standalone bootstrap (no fixtures)
+
+For a one-off trace of a target script or module outside the fixture runner:
 
 ```bash
 python -m agent_bench.instrumentation.bootstrap \
-    --trace-file /tmp/agent-trace.jsonl \
     --patch-config patch_config.json \
+    --task-id my-adhoc-run \
+    --trace-file /tmp/agent-trace.json \
     --module my_agent.cli -- --root /path/to/repo
 ```
 
-This is the cleanest option when you are benchmarking someone else's agent and
-want to keep their codebase pristine.
+The bootstrap wraps the target's `runpy.run_module` / `run_path` call in a
+`BenchmarkSession`. If `--trace-file` is supplied, the session's
+`llm_calls` and `tool_calls` are written as a single JSON array of
+canonical event dicts after the run exits.
 
-## Zero-touch adapter for this repo
+### Guarantees
+
+The runtime patch path upholds four invariants worth naming up front:
+
+- **Alias-safe.** If you patch `mod_a:f` and another module already did
+  `from mod_a import f` before the patch was applied, the patch walks
+  `sys.modules` and rebinds every import of the target. No silent
+  drop-through.
+- **Atomic.** A batch of patches either applies fully or not at all. If any
+  spec fails to resolve or rebind, no module attribute is left mutated.
+  `PatchHandle.restore()` unwinds every rebind in reverse.
+- **Transparent.** A failing recorder never propagates into the wrapped
+  call. The wrapped function's return value or original exception always
+  passes through unchanged — even if the JSONL write fails, the session
+  raises, or the token counter crashes.
+- **Size-only.** Neither the session path nor the optional JSONL debug path
+  persists `repr(result)`, response bodies, or full tracebacks. The only
+  error detail retained is `f"{type(exc).__name__}: {exc}"`.
+
+## Option 4 — Zero-touch adapter for this repo
 
 The `autofix` package in this repo does not need to be edited. Instead run:
 
@@ -102,6 +191,11 @@ The `autofix_standalone` adapter monkey-patches
 with the two decorators at import time, then drives the real
 `run_review_agent_loop` + `run_agent_loop` entry points for each fixture.
 The autofix source tree is never touched.
+
+Writing an adapter is how you wrap a specific target in one command: the
+adapter knows which seams to monkey-patch, which entry point to call, and
+which `build_agent(...)` shape to return. For everything else, prefer the
+runtime-patch JSON config in [Option 3](#option-3--runtime-patch-for-untouched-codebases).
 
 ## What the benchmark measures
 
@@ -139,30 +233,38 @@ agent-bench/
 ├── NOTICE
 ├── pyproject.toml
 ├── agent_bench/
-│   ├── __init__.py          # public API
-│   ├── __main__.py          # python -m agent_bench
-│   ├── decorators.py        # @trace_llm, @trace_tool, @benchmark_task
-│   ├── session.py           # BenchmarkSession + thread-local stack
-│   ├── events.py            # LLMCallEvent, ToolCallEvent, TaskResult
-│   ├── tokens.py            # tiktoken (optional) + char/4 fallback
-│   ├── fixture.py           # Fixture loader
-│   ├── instrumentation/     # runtime patch/bootstrap helpers
-│   ├── verifier.py          # run_tests + scope/diff verification
-│   ├── metrics.py           # SWE-Effi-style aggregates + pricing
-│   ├── runner.py            # FixtureRunner
-│   ├── reporter.py          # run.json + summary.md
-│   ├── cli.py               # list / run / report subcommands
+│   ├── __init__.py                  # public API
+│   ├── __main__.py                  # python -m agent_bench
+│   ├── decorators.py                # @trace_llm, @trace_tool, @benchmark_task
+│   ├── session.py                   # BenchmarkSession + thread-local stack
+│   ├── events.py                    # LLMCallEvent, ToolCallEvent, TaskResult
+│   ├── tokens.py                    # tiktoken (optional) + char/4 fallback
+│   ├── fixture.py                   # Fixture loader
+│   ├── instrumentation/
+│   │   ├── _record.py               # shared recorder helpers (one source of truth)
+│   │   ├── core.py                  # traced(), apply_patch_specs(), PatchHandle
+│   │   └── bootstrap.py             # standalone `python -m ...bootstrap` launcher
+│   ├── verifier.py                  # run_tests + scope/diff verification
+│   ├── metrics.py                   # SWE-Effi-style aggregates + pricing
+│   ├── runner.py                    # FixtureRunner, RunnerConfig (--patch-config plumbs in here)
+│   ├── reporter.py                  # run.json + summary.md
+│   ├── cli.py                       # list / run / report subcommands
 │   └── adapters/
-│       └── autofix_standalone.py   # example zero-touch adapter
+│       └── autofix_standalone.py    # example zero-touch adapter
 ├── fixtures/
-│   └── python_small/               # 15 fixtures, one bug class each
-├── prompts/                        # 10 standalone task prompts (no oracle)
+│   └── python_small/                # 15 fixtures, one bug class each
+├── prompts/                         # 10 standalone task prompts (no oracle)
 ├── tasks/
-│   ├── default.json                # all 15 fixtures
-│   ├── quick.json                  # 5-fixture sanity subset
-│   └── footguns.json               # python-specific footgun subset
-└── reports/                        # CLI writes run.json + summary.md here
+│   ├── default.json                 # all 15 fixtures
+│   ├── quick.json                   # 5-fixture sanity subset
+│   └── footguns.json                # python-specific footgun subset
+└── reports/                         # CLI writes run.json + summary.md here
 ```
+
+`instrumentation/_record.py` holds the only event-building code path: both
+`@trace_llm` / `@trace_tool` and the runtime-patch `traced()` wrapper
+delegate to it. Token counting, tokenizer tagging, and the degraded-event
+fallback all live there.
 
 ## Fixture catalog (`fixtures/python_small/`)
 
@@ -265,7 +367,7 @@ diff. No magic, no LLM judges — the test command is the oracle.
 
 ## Usage
 
-### From the CLI, with the zero-touch adapter
+### From the CLI
 
 ```bash
 # List available fixtures:
@@ -278,9 +380,19 @@ python -m agent_bench run \
     --max-steps 12 \
     --output reports/run-$(date +%Y%m%dT%H%M%SZ)
 
+# Same, but with a runtime patch config layered on top of the adapter:
+python -m agent_bench run \
+    --adapter autofix_standalone \
+    --patch-config patch_config.json \
+    --model claude-haiku
+
 # Re-render a run.json as markdown:
 python -m agent_bench report reports/run-.../run.json
 ```
+
+`--patch-config` is validated before the fixture loop runs. A missing file
+exits with code 2 and prints a clear error; a bad JSON payload fails fast
+on the first fixture.
 
 ### From Python, with a custom agent
 
@@ -332,6 +444,12 @@ Without it the benchmark falls back to a `len(text) / 4` approximation,
 and every event records `tokenizer: "char_quarter"` so you can tell which
 counts are approximate.
 
+When a runtime-patch spec sets `usage_extractor` and the SDK reports real
+token counts in its response, those counts override the local estimate and
+the event's `tokenizer` field is tagged `sdk:openai` / `sdk:anthropic` /
+`sdk:generic_dict` so `metrics.summarize()` can surface the source in
+`tokenizer_notes`.
+
 ## Sources and design notes
 
 The benchmark's metric set and fixture approach were informed by:
@@ -362,10 +480,12 @@ The benchmark's metric set and fixture approach were informed by:
 - **DEV Community, Agent Observability** ([dev.to article](https://dev.to/mostafa_ibrahim_774fe947b/what-is-agent-observability-traces-loop-rate-tool-errors-and-cost-per-successful-task-bl5))
   — "cost per successful task" framing and loop-rate diagnostics.
 
-What `agent-bench` adds on top of those is the decorator-first
-instrumentation model: your agent code doesn't need to know this benchmark
-exists. Two decorators, one adapter, a runtime patch config, or a pair of
-manual `record_*` calls is the full integration surface.
+What `agent-bench` adds on top of those is the session-first
+instrumentation model: a single canonical `LLMCallEvent` / `ToolCallEvent`
+schema, one shared recorder in `instrumentation/_record.py`, and four
+integration surfaces (decorators, manual hooks, runtime patches, adapters)
+that all feed the same metrics pipeline. Your agent code doesn't need to
+know this benchmark exists.
 
 ## What this benchmark is **not**
 
@@ -379,3 +499,6 @@ manual `record_*` calls is the full integration surface.
 - Not a tokenizer of record. Treat token counts as consistent across runs
   with the same settings, not as ground truth for any specific vendor's
   billing.
+- Not a capture-everything logger. Runtime patches record sizes and short
+  error strings only — never response bodies or full tracebacks — so trace
+  files are safe to commit to CI artifacts.

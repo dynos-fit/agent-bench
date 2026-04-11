@@ -25,12 +25,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# Directories whose contents legitimately discuss autofix or are not part of
-# the tracked source we need to police.
-EXCLUDED_DIR_FRAGMENTS = (
-    f"{Path().anchor}.dynos{Path().anchor}" if False else None,  # placeholder, real list below
-)
-
+# Directories excluded from the autofix-substring scan (contents legitimately reference the token).
 EXCLUDED_DIR_NAMES = {
     ".dynos",
     ".git",

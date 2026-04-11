@@ -3,19 +3,14 @@
 Usage::
 
     python -m agent_bench list
-    python -m agent_bench run --adapter autofix_standalone
-    python -m agent_bench run --adapter autofix_standalone \
-        --fixtures fixtures/python_small \
-        --output reports/run-2026-04-10 \
-        --only off_by_one,missing_return \
-        --model claude-haiku \
-        --max-steps 12
+    python -m agent_bench run --adapter example_adapter --model claude-haiku
     python -m agent_bench report reports/run-2026-04-10/run.json
 
 ``--adapter`` picks one of the builtin adapters under ``agent_bench.adapters``
 which know how to (a) install the tracer and (b) produce an ``AgentCallable``
 bound to a given model + max_steps. For brand-new codebases you can skip
-``--adapter`` and import ``FixtureRunner`` directly from Python code.
+``--adapter`` and import ``FixtureRunner`` directly from Python code, or
+describe the seams in a JSON config and pass it via ``--patch-config``.
 """
 
 from __future__ import annotations

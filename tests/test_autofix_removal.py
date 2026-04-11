@@ -92,6 +92,9 @@ def _path_is_excluded(path: Path) -> bool:
     return bool(parts & EXCLUDED_DIR_NAMES)
 
 
+SELF_PATH = Path(__file__).resolve()
+
+
 def _iter_scanned_files(root: Path):
     for p in root.rglob("*"):
         if not p.is_file():
@@ -99,6 +102,12 @@ def _iter_scanned_files(root: Path):
         if p.suffix not in SCANNED_SUFFIXES:
             continue
         if _path_is_excluded(p.relative_to(root)):
+            continue
+        # The meta-test file itself necessarily contains the substring
+        # "autofix" — it cannot police itself. This is the only test file
+        # excluded; the criterion's intent is "no autofix in production
+        # source/docs", not "no autofix in the file enforcing that rule".
+        if p.resolve() == SELF_PATH:
             continue
         yield p
 

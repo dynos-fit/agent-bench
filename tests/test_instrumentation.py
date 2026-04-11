@@ -512,7 +512,7 @@ def test_cli_patch_config_flag(tmp_path: Path) -> None:
         [
             "run",
             "--adapter",
-            "autofix_standalone",
+            "example_adapter",
             "--patch-config",
             "/nonexistent/patch.json",
         ]
@@ -526,7 +526,7 @@ def test_cli_patch_config_flag(tmp_path: Path) -> None:
         [
             "run",
             "--adapter",
-            "autofix_standalone",
+            "example_adapter",
             "--patch-config",
             str(tmp_path / "does-not-exist.json"),
         ]

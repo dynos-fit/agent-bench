@@ -13,7 +13,7 @@ def test_run_parser_accepts_core_flags() -> None:
         [
             "run",
             "--adapter",
-            "autofix_standalone",
+            "example_adapter",
             "--model",
             "claude-haiku",
             "--max-steps",
@@ -21,6 +21,6 @@ def test_run_parser_accepts_core_flags() -> None:
         ]
     )
     assert args.command == "run"
-    assert args.adapter == "autofix_standalone"
+    assert args.adapter == "example_adapter"
     assert args.model == "claude-haiku"
     assert args.max_steps == 9

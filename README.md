@@ -8,15 +8,16 @@ discipline, and correctness** — end to end, through a real agent loop.
 > BugsInPy, Defects4J) either measure pass rate only, require heavy Docker
 > infrastructure, or force you to rewrite your agent around their runner.
 > `agent-bench` takes the opposite approach: **your agent stays unchanged**.
-> Add two decorators, drop in a JSON patch config, or write a tiny adapter —
-> whichever fits — and the harness captures every LLM call and every tool
-> dispatch that happens inside a controlled bug-fixing scenario.
+> Add two decorators, record events manually from inside the seam, or drop in
+> a JSON patch config — whichever fits — and the harness captures every LLM
+> call and every tool dispatch that happens inside a controlled bug-fixing
+> scenario.
 
-## Four ways to instrument
+## Three ways to instrument
 
 `agent-bench` has one core idea — every LLM call and every tool dispatch is
 recorded into a `BenchmarkSession` as a canonical `LLMCallEvent` or
-`ToolCallEvent` — and four integration surfaces on top of it. Pick the one
+`ToolCallEvent` — and three integration surfaces on top of it. Pick the one
 that fits your codebase; metrics, reports, and scoring don't care which.
 
 | Option | Edit agent source? | Best for |
@@ -24,9 +25,8 @@ that fits your codebase; metrics, reports, and scoring don't care which.
 | [Decorators](#option-1--the-two-decorators) (`@trace_llm`, `@trace_tool`) | Yes (two lines) | Your own agent. Cleanest. |
 | [Manual hooks](#option-2--manual-recording) (`record_llm_call` / `record_tool_call`) | Yes (imperative) | When the seam is deep in a third-party library. |
 | [Runtime patches](#option-3--runtime-patch-for-untouched-codebases) (JSON config) | **No** | Benchmarking someone else's agent without editing it. |
-| [Adapters](#option-4--zero-touch-adapter-for-this-repo) (in-repo module) | No | Packaging a one-command CLI run around a specific target. |
 
-All four paths populate the same events through the same
+All three paths populate the same events through the same
 `BenchmarkSession`, flow into the same `TaskResult`, and produce the same
 `run.json` / `summary.md` output.
 
@@ -118,7 +118,7 @@ Spec fields:
 
 ```bash
 python -m agent_bench run \
-    --adapter autofix_standalone \
+    --adapter example_adapter \
     --patch-config patch_config.json \
     --model claude-haiku
 ```
@@ -178,25 +178,6 @@ The runtime patch path upholds four invariants worth naming up front:
   persists `repr(result)`, response bodies, or full tracebacks. The only
   error detail retained is `f"{type(exc).__name__}: {exc}"`.
 
-## Option 4 — Zero-touch adapter for this repo
-
-The `autofix` package in this repo does not need to be edited. Instead run:
-
-```bash
-python -m agent_bench run --adapter autofix_standalone --model claude-haiku
-```
-
-The `autofix_standalone` adapter monkey-patches
-`autofix.llm_backend.run_prompt` and `autofix.agent_loop._execute_action`
-with the two decorators at import time, then drives the real
-`run_review_agent_loop` + `run_agent_loop` entry points for each fixture.
-The autofix source tree is never touched.
-
-Writing an adapter is how you wrap a specific target in one command: the
-adapter knows which seams to monkey-patch, which entry point to call, and
-which `build_agent(...)` shape to return. For everything else, prefer the
-runtime-patch JSON config in [Option 3](#option-3--runtime-patch-for-untouched-codebases).
-
 ## What the benchmark measures
 
 For every fixture, the runner records per-task:
@@ -248,9 +229,7 @@ agent-bench/
 │   ├── metrics.py                   # SWE-Effi-style aggregates + pricing
 │   ├── runner.py                    # FixtureRunner, RunnerConfig (--patch-config plumbs in here)
 │   ├── reporter.py                  # run.json + summary.md
-│   ├── cli.py                       # list / run / report subcommands
-│   └── adapters/
-│       └── autofix_standalone.py    # example zero-touch adapter
+│   └── cli.py                       # list / run / report subcommands
 ├── fixtures/
 │   └── python_small/                # 15 fixtures, one bug class each
 ├── prompts/                         # 10 standalone task prompts (no oracle)
@@ -373,16 +352,18 @@ diff. No magic, no LLM judges — the test command is the oracle.
 # List available fixtures:
 python -m agent_bench list
 
-# Run the default set through the real autofix loop:
+# Run the default set against your own agent (drive it from Python — see
+# the FixtureRunner snippet in the next section):
 python -m agent_bench run \
-    --adapter autofix_standalone \
+    --adapter example_adapter \
     --model claude-haiku \
     --max-steps 12 \
     --output reports/run-$(date +%Y%m%dT%H%M%SZ)
 
-# Same, but with a runtime patch config layered on top of the adapter:
+# Same, but with a runtime patch config that wraps an untouched target's
+# LLM seam at runtime (Option 3):
 python -m agent_bench run \
-    --adapter autofix_standalone \
+    --adapter example_adapter \
     --patch-config patch_config.json \
     --model claude-haiku
 

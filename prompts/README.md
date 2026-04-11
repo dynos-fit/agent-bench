@@ -4,7 +4,7 @@ These are plain-text task prompts intended to be fed **directly** to a coding
 agent for ad-hoc token-profile measurement. They are not fixtures — there is
 no ground-truth verification, no bugged/ directory, no pytest oracle. Each
 file describes a realistic agent task at roughly the difficulty level of a
-`autofix` review+fix loop.
+small code review or targeted bug fix.
 
 ## How to use
 

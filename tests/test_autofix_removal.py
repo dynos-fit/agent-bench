@@ -36,6 +36,7 @@ EXCLUDED_DIR_NAMES = {
     ".mypy_cache",
     ".ruff_cache",
     "node_modules",
+    "agent_bench.egg-info",  # created by pip install -e
 }
 
 SCANNED_SUFFIXES = {".py", ".md", ".txt", ".json", ".toml"}

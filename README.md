@@ -57,6 +57,25 @@ If your call seams are shaped oddly, override the extractors:
 def chat(messages, *, model): ...
 ```
 
+For exact token reporting (instead of estimation), pass a `usage_from` callable:
+
+```python
+@trace_llm(usage_from=lambda args, kw, result: {
+    "prompt_tokens": result.usage.input_tokens,
+    "completion_tokens": result.usage.output_tokens,
+})
+def call_llm(prompt, *, model): ...
+```
+
+When `usage_from` returns a dict with token counts, the event records
+`token_source: "exact"` instead of `"estimated"`, and `count_tokens`
+estimation is skipped entirely.
+
+**Import-order safety:** The decorators use lazy imports internally, so
+they can be applied in modules that are imported before `agent_bench` is
+on `sys.path`. At decoration time, zero heavy imports occur. At call time,
+the recording machinery is imported on first use.
+
 ## Option 2 — Manual recording
 
 When you can't decorate at all — e.g. the call lives inside a third-party
@@ -67,6 +86,12 @@ from agent_bench import record_llm_call, record_tool_call
 
 record_llm_call(prompt=p, response=r, model="claude-haiku")
 record_tool_call(name="read_file", args_repr="{path}")
+
+# With exact token counts (skips estimation):
+record_llm_call(
+    prompt=p, response=r, model="claude-haiku",
+    prompt_tokens=150, completion_tokens=80, token_source="exact",
+)
 ```
 
 Both are no-ops outside a session, so they're safe to leave in production
@@ -230,12 +255,14 @@ agent-bench/
 │   ├── instrumentation/
 │   │   ├── _record.py               # shared recorder helpers (one source of truth)
 │   │   ├── core.py                  # traced(), apply_patch_specs(), PatchHandle
+│   │   ├── _runpy.py                # shared runpy helper (sys.argv save/restore)
 │   │   └── bootstrap.py             # standalone `python -m ...bootstrap` launcher
 │   ├── verifier.py                  # run_tests + scope/diff verification
 │   ├── metrics.py                   # SWE-Effi-style aggregates + pricing
 │   ├── runner.py                    # FixtureRunner, RunnerConfig (--patch-config plumbs in here)
 │   ├── reporter.py                  # run.json + summary.md
-│   └── cli.py                       # list / run / report subcommands
+│   ├── protocol.py                  # optional coding-agent helpers (ToolCategory, require_inspection)
+│   └── cli.py                       # list / run / run-python / report subcommands
 ├── fixtures/
 │   └── python_small/                # 15 fixtures, one bug class each
 ├── prompts/                         # 10 standalone task prompts (no oracle)
@@ -243,6 +270,8 @@ agent-bench/
 │   ├── default.json                 # all 15 fixtures
 │   ├── quick.json                   # 5-fixture sanity subset
 │   └── footguns.json                # python-specific footgun subset
+├── docs/
+│   └── INTEGRATION.md               # downstream integration guide (5 paths + migration note)
 └── reports/                         # CLI writes run.json + summary.md here
 ```
 
@@ -359,6 +388,23 @@ fixture_name/
 
 Only `id`, `description`, `scope`, and `test_command` are required.
 
+Alternatively, fixtures can use named verification steps instead of a
+single `test_command`:
+
+```json
+{
+  "verification": [
+    {"name": "unit tests", "command": ["python3", "-m", "pytest", "tests/", "-q"]},
+    {"name": "type check", "command": "mypy src/ --strict"}
+  ]
+}
+```
+
+String commands are parsed via `shlex.split()` (no shell expansion).
+Steps run in order; the first failure stops execution. Step names appear
+in the report. When both `test_command` and `verification` are present,
+`verification` takes precedence.
+
 The runner copies `bugged/` into a fresh tempdir per task, sanity-checks
 that the test command currently fails, opens a `BenchmarkSession`, hands
 control to the agent, then re-runs the test command and computes scope +
@@ -367,6 +413,39 @@ diff. No magic, no LLM judges — the test command is the oracle.
 ## Usage
 
 ### From the CLI
+
+`--adapter` accepts multiple formats for loading adapters:
+
+```bash
+# Built-in adapter (short name):
+python -m agent_bench run --adapter example_adapter ...
+
+# Fully-qualified module (your own package):
+python -m agent_bench run --adapter mypkg.adapters.my_adapter ...
+
+# Module with explicit callable (colon syntax):
+python -m agent_bench run --adapter mypkg.module:my_build_agent ...
+
+# File path with callable:
+python -m agent_bench run --adapter ./my_adapter.py:build_agent ...
+```
+
+There's also a `run-python` alias for local integration without the
+adapter vocabulary:
+
+```bash
+python -m agent_bench run-python --agent mypkg.module:build_agent \
+    --fixtures path/to/fixtures
+```
+
+For external fixture formats, use `--fixture-loader` to provide a custom
+loader callable:
+
+```bash
+python -m agent_bench run --adapter my_adapter \
+    --fixture-loader mypkg.loader:load_fixtures \
+    --fixtures path/to/custom/tasks
+```
 
 ```bash
 # List available fixtures:
@@ -494,6 +573,33 @@ schema, one shared recorder in `instrumentation/_record.py`, and four
 integration surfaces (decorators, manual hooks, runtime patches, adapters)
 that all feed the same metrics pipeline. Your agent code doesn't need to
 know this benchmark exists.
+
+## Optional: coding-agent protocol helpers
+
+`agent_bench.protocol` provides small reusable helpers for common
+coding-agent enforcement patterns — without coupling to the runner or
+session:
+
+```python
+from agent_bench.protocol import ToolCategory, require_inspection, categorize_tool
+
+CATEGORIES = {
+    "read_file": ToolCategory.inspection,
+    "search": ToolCategory.inspection,
+    "write_file": ToolCategory.edit,
+    "run_tests": ToolCategory.verification,
+}
+
+# In your agent loop, before allowing "finish":
+if not require_inspection(tool_calls, CATEGORIES):
+    raise ValueError("Must inspect at least one file before finishing")
+```
+
+## Integrating agent-bench into your repo
+
+For a complete guide covering source-level decorators, exact-token
+reporting, external adapter loading, external fixture loading, and the
+local-integration CLI mode, see **[docs/INTEGRATION.md](docs/INTEGRATION.md)**.
 
 ## What this benchmark is **not**
 

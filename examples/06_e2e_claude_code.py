@@ -38,8 +38,8 @@ from agent_bench.reporter import write_report
 
 FIXTURES_TO_RUN = ["off_by_one"]  # try ["off_by_one", "missing_return"] for more
 MODEL = "sonnet"                   # claude code model hint
-MAX_TURNS = 5                      # limit claude's agentic turns
-MAX_BUDGET = 0.10                  # dollar cap per fixture
+MAX_TURNS = 10                     # claude needs ~5-8 turns for read→plan→edit→verify
+MAX_BUDGET = 0.25                  # dollar cap per fixture
 REPORT_DIR = Path("reports/claude-code-e2e")
 
 # ---------------------------------------------------------------------------
@@ -79,6 +79,10 @@ def claude_code_agent(workdir: Path, fixture) -> None:
         "--no-session-persistence",
         "--max-turns", str(MAX_TURNS),
         "--max-budget-usd", str(MAX_BUDGET),
+        # acceptEdits: Claude can read + write files but not run arbitrary
+        # bash. Without this, Claude can't edit files in the temp workdir
+        # because it's not a trusted workspace.
+        "--permission-mode", "acceptEdits",
     ]
 
     start = time.monotonic()

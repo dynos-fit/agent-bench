@@ -313,6 +313,21 @@ def _cmd_run(args: argparse.Namespace) -> int:
     else:
         only = [s for s in (args.only or "").split(",") if s.strip()] or None
 
+    # Resolve --fixture-loader if provided.
+    fixture_loader_fn = None
+    if getattr(args, "fixture_loader", ""):
+        loader_str = args.fixture_loader
+        try:
+            if ":" in loader_str:
+                mod_path, fn_name = loader_str.rsplit(":", 1)
+            else:
+                mod_path, fn_name = loader_str, "load_fixtures"
+            loader_mod = importlib.import_module(mod_path)
+            fixture_loader_fn = getattr(loader_mod, fn_name)
+        except (ModuleNotFoundError, AttributeError) as exc:
+            print(f"error: cannot resolve fixture loader {loader_str!r}: {exc}", file=sys.stderr)
+            return 2
+
     using_subprocess = bool(args.module or args.script)
     runner = FixtureRunner(
         agent=agent,
@@ -326,6 +341,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             subprocess_mode=using_subprocess,
             subprocess_module=args.module or None,
             subprocess_script=args.script or None,
+            fixture_loader=fixture_loader_fn,
         ),
     )
 

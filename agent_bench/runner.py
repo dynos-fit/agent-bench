@@ -253,6 +253,7 @@ class FixtureRunner:
 
             # 3. Verify.
             v_steps = fixture.verification_steps
+            failure_name = ""
             if v_steps:
                 all_passed, failure_name, v_results = run_verification_steps(
                     workdir, v_steps, timeout=self.config.test_timeout_sec,
@@ -291,6 +292,8 @@ class FixtureRunner:
             }
             if v_results:
                 extra["verification_results"] = v_results
+            if not post_passed and failure_name:
+                extra["failed_verification_step"] = failure_name
             if self.config.subprocess_mode:
                 extra["subprocess_stdout_tail"] = stdout_bytes.decode(errors="replace")[-500:]
                 extra["subprocess_stderr_tail"] = stderr_bytes.decode(errors="replace")[-500:]

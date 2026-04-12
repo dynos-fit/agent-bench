@@ -59,6 +59,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"error: adapter {args.adapter!r} not found ({exc})", file=sys.stderr)
         return 2
 
+    if args.timeout < 0:
+        print("error: --timeout must be >= 0 (use 0 for unlimited)", file=sys.stderr)
+        return 2
+
     if args.module and args.script:
         print("error: --module and --script are mutually exclusive", file=sys.stderr)
         return 2
@@ -126,6 +130,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             timeout=args.timeout,
         )
 
+    using_subprocess = bool(args.module or args.script)
     runner = FixtureRunner(
         agent=agent,
         fixtures_dir=Path(args.fixtures),
@@ -135,6 +140,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
             keep_workdirs=args.keep_workdirs,
             model_hint=args.model or "",
             patch_config_path=patch_config_path,
+            subprocess_mode=using_subprocess,
+            subprocess_module=args.module or None,
+            subprocess_script=args.script or None,
         ),
     )
 
@@ -223,7 +231,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--only", default="", help="comma-separated fixture ids")
     p_run.add_argument("--model", default="")
     p_run.add_argument("--max-steps", type=int, default=12)
-    p_run.add_argument("--timeout", type=int, default=300)
+    p_run.add_argument(
+        "--timeout",
+        type=int,
+        default=300,
+        help=(
+            "Max wall-clock seconds for the agent per fixture. "
+            "0 = unlimited (no enforcement). "
+            "With --module/--script: enforced via subprocess kill. "
+            "Without --module/--script: enforced via thread abandonment "
+            "(the runaway agent may keep running in the background; "
+            "its result is discarded)."
+        ),
+    )
     p_run.add_argument("--test-timeout", type=int, default=120)
     p_run.add_argument("--keep-workdirs", action="store_true")
     p_run.add_argument(

@@ -25,15 +25,20 @@ It never touches the fixture source tree.
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
-from agent_bench.events import TaskResult
+from agent_bench.events import LLMCallEvent, TaskResult, ToolCallEvent
 from agent_bench.fixture import Fixture, FixtureSet, load_fixtures
 from agent_bench.session import BenchmarkSession
 from agent_bench.verifier import compute_scope_result, run_tests
@@ -50,19 +55,25 @@ class RunnerConfig:
     skip_pre_check: bool = False
     model_hint: str = ""
     patch_config_path: Path | None = None
+    subprocess_mode: bool = False
+    subprocess_module: str | None = None
+    subprocess_script: str | None = None
 
 
 class FixtureRunner:
     def __init__(
         self,
         *,
-        agent: AgentCallable,
+        agent: AgentCallable | None = None,
         fixtures_dir: Path | str,
         config: RunnerConfig | None = None,
     ) -> None:
+        resolved_config = config or RunnerConfig()
+        if agent is None and not resolved_config.subprocess_mode:
+            raise TypeError("agent is required when subprocess_mode is False")
         self.agent = agent
         self.fixtures_dir = Path(fixtures_dir)
-        self.config = config or RunnerConfig()
+        self.config = resolved_config
         self._fixtures: FixtureSet = load_fixtures(self.fixtures_dir)
 
     @property
@@ -105,29 +116,136 @@ class FixtureRunner:
             agent_error = ""
             exit_reason = "completed"
             started = time.monotonic()
-            session = BenchmarkSession(task_id=fixture.id, model=self.config.model_hint)
-            try:
-                with session:
-                    patch_handles: list = []
-                    try:
-                        if self.config.patch_config_path is not None:
-                            from agent_bench.instrumentation.core import (
-                                apply_patch_specs,
-                                load_patch_specs,
-                            )
-                            specs = load_patch_specs(self.config.patch_config_path)
-                            patch_handles = apply_patch_specs(specs)
-                        self.agent(workdir, fixture)
-                    finally:
-                        for handle in reversed(patch_handles):
-                            try:
-                                handle.restore()
-                            except Exception:
-                                pass
-            except Exception as exc:
-                agent_error = f"{type(exc).__name__}: {exc}\n{traceback.format_exc(limit=3)}"
-                exit_reason = "agent_exception"
-            elapsed = time.monotonic() - started
+            stdout_bytes = b""
+            stderr_bytes = b""
+
+            if self.config.subprocess_mode:
+                # --- Subprocess dispatch path ---
+                session = BenchmarkSession(task_id=fixture.id, model=self.config.model_hint)
+                trace_file = workdir.parent / f"trace_{fixture.id}.json"
+                argv = [
+                    sys.executable, "-m", "agent_bench.instrumentation.bootstrap",
+                    "--task-id", fixture.id,
+                    "--trace-file", str(trace_file),
+                ]
+                if self.config.patch_config_path is not None:
+                    argv += ["--patch-config", str(self.config.patch_config_path)]
+                if self.config.subprocess_module:
+                    argv += ["--module", self.config.subprocess_module]
+                elif self.config.subprocess_script:
+                    argv += ["--script", self.config.subprocess_script]
+
+                timeout = self.config.agent_timeout_sec or None
+                child_env = os.environ.copy()
+                # Ensure the child process can import agent_bench and other
+                # packages available to the parent interpreter.
+                child_env["PYTHONPATH"] = os.pathsep.join(sys.path)
+                proc = subprocess.Popen(
+                    argv, cwd=workdir, env=child_env,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                timed_out = False
+                try:
+                    stdout_bytes, stderr_bytes = proc.communicate(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    stdout_bytes, stderr_bytes = proc.communicate()
+                    timed_out = True
+
+                elapsed = time.monotonic() - started
+
+                if timed_out:
+                    exit_reason = "timed_out"
+                    agent_error = f"agent exceeded {self.config.agent_timeout_sec}s budget"
+                elif proc.returncode != 0:
+                    exit_reason = "agent_exception"
+                    agent_error = (
+                        f"subprocess exited with code {proc.returncode}\n"
+                        f"{stderr_bytes.decode(errors='replace')[-500:]}"
+                    )
+
+                # Read trace file defensively
+                try:
+                    trace_data = json.loads(trace_file.read_text(encoding="utf-8"))
+                    if not isinstance(trace_data, list):
+                        trace_data = []
+                except (FileNotFoundError, json.JSONDecodeError, OSError):
+                    trace_data = []
+
+                # Reconstruct events from trace data
+                for ev in trace_data:
+                    if not isinstance(ev, dict):
+                        continue
+                    if ev.get("type") == "tool_call":
+                        ev_copy = {k: v for k, v in ev.items() if k != "type"}
+                        try:
+                            session.tool_calls.append(ToolCallEvent(**ev_copy))
+                        except TypeError:
+                            pass
+                    else:
+                        ev_copy = {k: v for k, v in ev.items() if k != "type"}
+                        try:
+                            session.llm_calls.append(LLMCallEvent(**ev_copy))
+                        except TypeError:
+                            pass
+
+            else:
+                # --- Thread+join dispatch path ---
+                session = BenchmarkSession(task_id=fixture.id, model=self.config.model_hint)
+                try:
+                    with session:
+                        patch_handles: list[Any] = []
+                        try:
+                            if self.config.patch_config_path is not None:
+                                from agent_bench.instrumentation.core import (
+                                    apply_patch_specs,
+                                    load_patch_specs,
+                                )
+                                specs = load_patch_specs(self.config.patch_config_path)
+                                patch_handles = apply_patch_specs(specs)
+
+                            result_box: dict[str, Any] = {}
+
+                            def _runner() -> None:
+                                # Propagate session to child thread's
+                                # thread-local stack so tracer decorators
+                                # record events into the shared session.
+                                from agent_bench.session import _stack
+                                _stack().append(session)
+                                try:
+                                    self.agent(workdir, fixture)  # type: ignore[misc]
+                                except BaseException as exc:
+                                    result_box["exc"] = exc
+                                finally:
+                                    stack = _stack()
+                                    if stack and stack[-1] is session:
+                                        stack.pop()
+
+                            thread = threading.Thread(target=_runner, daemon=True)
+                            thread.start()
+                            timeout = self.config.agent_timeout_sec or None
+                            thread.join(timeout=timeout)
+
+                            if thread.is_alive():
+                                exit_reason = "timed_out"
+                                agent_error = (
+                                    f"agent exceeded {self.config.agent_timeout_sec}s budget "
+                                    f"(thread abandoned; may still be running)"
+                                )
+                            elif "exc" in result_box:
+                                raise result_box["exc"]
+                        finally:
+                            for handle in reversed(patch_handles):
+                                try:
+                                    handle.restore()
+                                except Exception:
+                                    pass
+                except Exception as exc:
+                    if exit_reason != "timed_out":
+                        agent_error = f"{type(exc).__name__}: {exc}\n{traceback.format_exc(limit=3)}"
+                        exit_reason = "agent_exception"
+
+                elapsed = time.monotonic() - started
 
             # 3. Verify.
             post = run_tests(workdir, fixture.test_command, timeout=self.config.test_timeout_sec)
@@ -145,6 +263,17 @@ class FixtureRunner:
                 elif not post.passed:
                     exit_reason = "tests_failed"
 
+            extra: dict[str, Any] = {
+                "category": fixture.category,
+                "severity": fixture.severity,
+                "difficulty": fixture.difficulty,
+                "post_test_stdout_tail": post.stdout[-500:],
+                "post_test_stderr_tail": post.stderr[-500:],
+            }
+            if self.config.subprocess_mode:
+                extra["subprocess_stdout_tail"] = stdout_bytes.decode(errors="replace")[-500:]
+                extra["subprocess_stderr_tail"] = stderr_bytes.decode(errors="replace")[-500:]
+
             return TaskResult(
                 task_id=fixture.id,
                 fixture_path=str(fixture.root),
@@ -160,13 +289,7 @@ class FixtureRunner:
                 diff_added=scope.diff_added,
                 diff_removed=scope.diff_removed,
                 agent_error=agent_error,
-                extra={
-                    "category": fixture.category,
-                    "severity": fixture.severity,
-                    "difficulty": fixture.difficulty,
-                    "post_test_stdout_tail": post.stdout[-500:],
-                    "post_test_stderr_tail": post.stderr[-500:],
-                },
+                extra=extra,
             )
         finally:
             if not self.config.keep_workdirs:

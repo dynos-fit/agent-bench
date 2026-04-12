@@ -14,6 +14,8 @@ Design goals
 4. Codebases whose seams are awkward to decorate can instead call
    ``record_llm_call()`` / ``record_tool_call()`` imperatively from anywhere
    inside a session.
+5. All imports of session/events/_record/tokens are lazy (call-time only) so
+   decorators can be applied before agent_bench is fully importable (F6).
 """
 
 from __future__ import annotations
@@ -21,14 +23,6 @@ from __future__ import annotations
 import functools
 import time
 from typing import Any, Callable
-
-from agent_bench.events import LLMCallEvent, ToolCallEvent
-from agent_bench.instrumentation._record import (
-    build_and_record_llm,
-    build_and_record_tool,
-)
-from agent_bench.session import BenchmarkSession, current_session
-from agent_bench.tokens import count_tokens
 
 
 _Extractor = Callable[[tuple, dict, Any], Any]
@@ -130,6 +124,7 @@ def trace_llm(
     response_from: _Extractor = _default_response_from,
     returncode_from: _Extractor = _default_returncode_from,
     tokenizer_hint: str = "",
+    usage_from: Callable | None = None,
 ) -> Callable:
     """Decorator that records every call as an ``LLMCallEvent``.
 
@@ -142,11 +137,20 @@ def trace_llm(
 
         @trace_llm(prompt_from=lambda a, k, r: k["messages"][-1]["content"])
         def chat(messages, model): ...
+
+    When ``usage_from`` is provided, it is called with ``(args, kwargs, result)``
+    after the wrapped function returns. If it returns a dict with
+    ``prompt_tokens`` and ``completion_tokens``, those exact values are used
+    instead of the count_tokens estimation.
     """
 
     def decorate(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
+            # Lazy imports at call time (F6: import-order-safe decorators).
+            from agent_bench.instrumentation._record import build_and_record_llm
+            from agent_bench.session import current_session
+
             session = current_session()
             if session is None:
                 return func(*args, **kwargs)
@@ -174,18 +178,28 @@ def trace_llm(
                     if result is not None
                     else (1 if error else 0)
                 )
+
+                # F3: exact tokens from usage_from callable
+                exact_kwargs: dict[str, Any] = {}
+                if usage_from is not None:
+                    try:
+                        usage = usage_from(args, kwargs, result)
+                        if isinstance(usage, dict) and "prompt_tokens" in usage and "completion_tokens" in usage:
+                            exact_kwargs["prompt_tokens"] = int(usage["prompt_tokens"])
+                            exact_kwargs["completion_tokens"] = int(usage["completion_tokens"])
+                            exact_kwargs["token_source"] = "exact"
+                    except Exception:
+                        pass
+
                 build_and_record_llm(
                     session,
                     prompt_text=prompt_text,
                     response_text=response_text,
-                    # NOTE: pass ``hint`` (tokenizer_hint or model) so the helper
-                    # uses it both for count_tokens(model_hint=...) and as the
-                    # LLMCallEvent.model field. When tokenizer_hint is empty
-                    # (the default), hint == model and this is a no-op.
                     model=hint,
                     elapsed=elapsed,
                     error=error,
                     returncode=returncode,
+                    **exact_kwargs,
                 )
 
         return wrapper
@@ -220,6 +234,10 @@ def trace_tool(
     def decorate(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
+            # Lazy imports at call time (F6).
+            from agent_bench.instrumentation._record import build_and_record_tool
+            from agent_bench.session import current_session
+
             session = current_session()
             if session is None:
                 return func(*args, **kwargs)
@@ -277,6 +295,8 @@ def benchmark_task(task_id: str) -> Callable:
     def decorate(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
+            from agent_bench.session import BenchmarkSession
+
             with BenchmarkSession(task_id=task_id) as session:
                 try:
                     return func(*args, **kwargs), session
@@ -299,17 +319,40 @@ def record_llm_call(
     wall_time_sec: float = 0.0,
     returncode: int = 0,
     error: str = "",
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    total_tokens: int | None = None,
+    token_source: str | None = None,
 ) -> None:
     """Record an LLM call from an existing instrumented codebase.
 
     Use this when decorating the seam isn't practical (e.g. the LLM call
     happens inside a third-party library you can't easily wrap).
+
+    When ``prompt_tokens`` and ``completion_tokens`` are provided, they are
+    used directly (with ``token_source="exact"``) and count_tokens estimation
+    is skipped.
     """
+    from agent_bench.events import LLMCallEvent
+    from agent_bench.session import current_session
+    from agent_bench.tokens import count_tokens
+
     session = current_session()
     if session is None:
         return
-    in_tokens, tokenizer = count_tokens(prompt, model_hint=model or session.model)
-    out_tokens, _ = count_tokens(response, model_hint=model or session.model)
+
+    if prompt_tokens is not None and completion_tokens is not None:
+        in_tokens = prompt_tokens
+        out_tokens = completion_tokens
+        computed_total = total_tokens if total_tokens is not None else (in_tokens + out_tokens)
+        tokenizer = "exact"
+        source = token_source or "exact"
+    else:
+        in_tokens, tokenizer = count_tokens(prompt, model_hint=model or session.model)
+        out_tokens, _ = count_tokens(response, model_hint=model or session.model)
+        computed_total = in_tokens + out_tokens
+        source = token_source or "estimated"
+
     session.record_llm(
         LLMCallEvent(
             step=session.next_step(),
@@ -319,11 +362,12 @@ def record_llm_call(
             response_chars=len(response or ""),
             input_tokens=in_tokens,
             output_tokens=out_tokens,
-            total_tokens=in_tokens + out_tokens,
+            total_tokens=computed_total,
             tokenizer=tokenizer,
             wall_time_sec=wall_time_sec,
             returncode=returncode,
             error=error,
+            token_source=source,
         )
     )
 
@@ -338,6 +382,9 @@ def record_tool_call(
     error: str = "",
 ) -> None:
     """Record a tool call from an existing instrumented codebase."""
+    from agent_bench.events import ToolCallEvent
+    from agent_bench.session import current_session
+
     session = current_session()
     if session is None:
         return

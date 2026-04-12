@@ -33,6 +33,9 @@ def build_and_record_llm(
     extra: dict | None = None,
     sdk_override: dict | None = None,
     sdk_tokenizer_tag: str | None = None,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    token_source: str | None = None,
 ) -> None:
     """Build an :class:`LLMCallEvent` and record it on ``session``.
 
@@ -54,14 +57,24 @@ def build_and_record_llm(
     """
 
     try:
-        in_tokens, tokenizer = count_tokens(prompt_text, model_hint=model)
-        out_tokens, _ = count_tokens(response_text, model_hint=model)
+        resolved_source = "estimated"
 
-        if sdk_override is not None:
-            in_tokens = int(sdk_override.get("prompt_tokens", in_tokens))
-            out_tokens = int(sdk_override.get("completion_tokens", out_tokens))
-            if sdk_tokenizer_tag is not None:
-                tokenizer = sdk_tokenizer_tag
+        if prompt_tokens is not None and completion_tokens is not None:
+            # F3: exact tokens provided by caller (usage_from or direct kwargs).
+            in_tokens = prompt_tokens
+            out_tokens = completion_tokens
+            tokenizer = "exact"
+            resolved_source = token_source or "exact"
+        else:
+            in_tokens, tokenizer = count_tokens(prompt_text, model_hint=model)
+            out_tokens, _ = count_tokens(response_text, model_hint=model)
+            resolved_source = token_source or "estimated"
+
+            if sdk_override is not None:
+                in_tokens = int(sdk_override.get("prompt_tokens", in_tokens))
+                out_tokens = int(sdk_override.get("completion_tokens", out_tokens))
+                if sdk_tokenizer_tag is not None:
+                    tokenizer = sdk_tokenizer_tag
 
         event = LLMCallEvent(
             step=session.next_step(),
@@ -76,6 +89,7 @@ def build_and_record_llm(
             wall_time_sec=elapsed,
             returncode=returncode,
             error=error,
+            token_source=resolved_source,
             extra=extra or {},
         )
         session.record_llm(event)

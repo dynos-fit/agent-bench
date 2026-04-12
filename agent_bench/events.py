@@ -31,6 +31,7 @@ class LLMCallEvent:
     wall_time_sec: float
     returncode: int
     error: str = ""
+    token_source: str = "estimated"
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

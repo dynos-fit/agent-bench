@@ -41,6 +41,7 @@ from typing import Any
 class Fixture:
     root: Path
     data: dict[str, Any]
+    _bugged_dir_override: Path | None = field(default=None, repr=False)
 
     @property
     def id(self) -> str:
@@ -68,6 +69,8 @@ class Fixture:
 
     @property
     def bugged_dir(self) -> Path:
+        if self._bugged_dir_override is not None:
+            return self._bugged_dir_override
         return self.root / "bugged"
 
     @property
@@ -88,6 +91,10 @@ class Fixture:
         if not isinstance(cmd, list):
             raise ValueError(f"fixture {self.id}: test_command must be a list")
         return [str(c) for c in cmd]
+
+    @property
+    def verification_steps(self) -> list[dict[str, Any]]:
+        return list(self.data.get("verification") or [])
 
     def task_prompt(self, workdir: Path) -> str:
         """Render a task prompt for the agent based on the fixture metadata."""

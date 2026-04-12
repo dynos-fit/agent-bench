@@ -15,9 +15,11 @@ scope is a regex/prefix check.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 @dataclass
@@ -60,6 +62,36 @@ def run_tests(workdir: Path, command: list[str], *, timeout: int = 120) -> TestO
         stdout=result.stdout or "",
         stderr=result.stderr or "",
     )
+
+
+def run_verification_steps(
+    workdir: Path,
+    steps: list[dict[str, Any]],
+    timeout: int = 120,
+) -> tuple[bool, str, list[dict[str, Any]]]:
+    """Run verification steps in order; stop on first failure.
+
+    Returns ``(all_passed, failure_name, results)`` where *results* is a list
+    of dicts with keys ``name``, ``passed``, ``returncode``, ``stdout``,
+    ``stderr``.  Only steps that actually ran are included.
+    """
+    results: list[dict[str, Any]] = []
+    for step in steps:
+        name = step.get("name", "unnamed")
+        command = step.get("command", [])
+        if isinstance(command, str):
+            command = shlex.split(command)
+        outcome = run_tests(workdir, command, timeout=timeout)
+        results.append({
+            "name": name,
+            "passed": outcome.passed,
+            "returncode": outcome.returncode,
+            "stdout": outcome.stdout,
+            "stderr": outcome.stderr,
+        })
+        if not outcome.passed:
+            return False, name, results
+    return True, "", results
 
 
 def _walk_files(root: Path) -> dict[str, bytes]:

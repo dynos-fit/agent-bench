@@ -41,7 +41,7 @@ from typing import Any, Callable, Iterable
 from agent_bench.events import LLMCallEvent, TaskResult, ToolCallEvent
 from agent_bench.fixture import Fixture, FixtureSet, load_fixtures
 from agent_bench.session import BenchmarkSession
-from agent_bench.verifier import compute_scope_result, run_tests
+from agent_bench.verifier import compute_scope_result, run_tests, run_verification_steps
 
 
 AgentCallable = Callable[[Path, Fixture], None]
@@ -58,6 +58,7 @@ class RunnerConfig:
     subprocess_mode: bool = False
     subprocess_module: str | None = None
     subprocess_script: str | None = None
+    fixture_loader: Callable[[Path], FixtureSet] | None = None
 
 
 class FixtureRunner:
@@ -74,7 +75,10 @@ class FixtureRunner:
         self.agent = agent
         self.fixtures_dir = Path(fixtures_dir)
         self.config = resolved_config
-        self._fixtures: FixtureSet = load_fixtures(self.fixtures_dir)
+        if self.config.fixture_loader is not None:
+            self._fixtures: FixtureSet = self.config.fixture_loader(self.fixtures_dir)
+        else:
+            self._fixtures = load_fixtures(self.fixtures_dir)
 
     @property
     def fixtures(self) -> FixtureSet:
@@ -248,7 +252,22 @@ class FixtureRunner:
                 elapsed = time.monotonic() - started
 
             # 3. Verify.
-            post = run_tests(workdir, fixture.test_command, timeout=self.config.test_timeout_sec)
+            v_steps = fixture.verification_steps
+            if v_steps:
+                all_passed, failure_name, v_results = run_verification_steps(
+                    workdir, v_steps, timeout=self.config.test_timeout_sec,
+                )
+                # Synthesise a TestOutcome-compatible object for downstream logic.
+                post_passed = all_passed
+                post_stdout = "\n".join(r.get("stdout", "") for r in v_results)
+                post_stderr = "\n".join(r.get("stderr", "") for r in v_results)
+            else:
+                post_obj = run_tests(workdir, fixture.test_command, timeout=self.config.test_timeout_sec)
+                post_passed = post_obj.passed
+                post_stdout = post_obj.stdout
+                post_stderr = post_obj.stderr
+                v_results = []
+
             scope = compute_scope_result(
                 workdir,
                 baseline,
@@ -256,20 +275,22 @@ class FixtureRunner:
                 forbidden_files=fixture.forbidden_files,
             )
 
-            success = post.passed and not scope.violations and not agent_error
+            success = post_passed and not scope.violations and not agent_error
             if not success and exit_reason == "completed":
                 if scope.violations:
                     exit_reason = "scope_violation"
-                elif not post.passed:
+                elif not post_passed:
                     exit_reason = "tests_failed"
 
             extra: dict[str, Any] = {
                 "category": fixture.category,
                 "severity": fixture.severity,
                 "difficulty": fixture.difficulty,
-                "post_test_stdout_tail": post.stdout[-500:],
-                "post_test_stderr_tail": post.stderr[-500:],
+                "post_test_stdout_tail": post_stdout[-500:],
+                "post_test_stderr_tail": post_stderr[-500:],
             }
+            if v_results:
+                extra["verification_results"] = v_results
             if self.config.subprocess_mode:
                 extra["subprocess_stdout_tail"] = stdout_bytes.decode(errors="replace")[-500:]
                 extra["subprocess_stderr_tail"] = stderr_bytes.decode(errors="replace")[-500:]
@@ -283,7 +304,7 @@ class FixtureRunner:
                 llm_calls=list(session.llm_calls),
                 tool_calls=list(session.tool_calls),
                 tests_passed_before=tests_passed_before,
-                tests_passed_after=post.passed,
+                tests_passed_after=post_passed,
                 scope_violations=scope.violations,
                 files_touched=scope.files_touched,
                 diff_added=scope.diff_added,

@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import importlib.util
 import json
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType
 
 from agent_bench.fixture import load_fixtures
 from agent_bench.instrumentation._runpy import run_target
@@ -71,6 +73,125 @@ def _resolve_bundle_filter(bundle_tasks: list[str], only_csv: str) -> list[str]:
     return [t for t in bundle_tasks if t in only_set]
 
 
+def _is_file_path(adapter_str: str) -> bool:
+    """Return True if *adapter_str* looks like a filesystem path."""
+    # Strip trailing :attr before checking path characteristics.
+    path_part = adapter_str.rsplit(":", 1)[0] if ":" in adapter_str else adapter_str
+    return "/" in path_part or "\\" in path_part or path_part.endswith(".py")
+
+
+def _resolve_adapter(adapter_str: str) -> tuple[ModuleType, str]:
+    """Resolve an adapter string into ``(module, callable_attr_name)``.
+
+    Three strategies, tried in order:
+
+    1. **File path** -- contains ``/``, ``\\``, or ends with ``.py``.
+       Split on the last ``:`` for an optional attribute name (default
+       ``build_agent``).  Relative paths resolve against ``os.getcwd()``.
+    2. **Colon syntax** -- contains ``:`` (and is not a file path).
+       Split on the last colon into ``(module_path, attr_name)``.
+    3. **Short name / dotted module** -- try ``importlib.import_module``
+       directly; on ``ModuleNotFoundError`` retry with the
+       ``agent_bench.adapters.`` prefix.  Attribute defaults to
+       ``build_agent``.
+
+    Raises ``SystemExit(2)`` on failure (module not found, file missing,
+    attribute missing).
+    """
+
+    # ------------------------------------------------------------------
+    # Strategy 1: file path
+    # ------------------------------------------------------------------
+    if _is_file_path(adapter_str):
+        if ":" in adapter_str:
+            path_str, attr_name = adapter_str.rsplit(":", 1)
+        else:
+            path_str, attr_name = adapter_str, "build_agent"
+
+        resolved = Path(path_str)
+        if not resolved.is_absolute():
+            resolved = Path(os.getcwd()) / resolved
+        resolved = resolved.resolve()
+
+        if not resolved.is_file():
+            print(
+                f"error: adapter file not found: {resolved}",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
+
+        spec = importlib.util.spec_from_file_location("_adapter_file", str(resolved))
+        if spec is None or spec.loader is None:
+            print(
+                f"error: cannot load adapter from {resolved}",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
+
+        mod = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(mod)
+        except Exception as exc:
+            print(
+                f"error: failed to execute adapter file {resolved}: {exc}",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
+
+        if not hasattr(mod, attr_name):
+            print(
+                f"error: adapter module {resolved} has no attribute {attr_name!r}",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
+
+        return mod, attr_name
+
+    # ------------------------------------------------------------------
+    # Strategy 2: colon syntax  (module_path:attr_name)
+    # ------------------------------------------------------------------
+    if ":" in adapter_str:
+        module_path, attr_name = adapter_str.rsplit(":", 1)
+        try:
+            mod = importlib.import_module(module_path)
+        except ModuleNotFoundError as exc:
+            print(
+                f"error: adapter module {module_path!r} not found ({exc})",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
+
+        if not hasattr(mod, attr_name):
+            print(
+                f"error: module {module_path!r} has no attribute {attr_name!r}",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
+
+        return mod, attr_name
+
+    # ------------------------------------------------------------------
+    # Strategy 3: short name or dotted module (default attr = build_agent)
+    # ------------------------------------------------------------------
+    attr_name = "build_agent"
+    try:
+        mod = importlib.import_module(adapter_str)
+        return mod, attr_name
+    except ModuleNotFoundError:
+        pass
+
+    prefixed = f"agent_bench.adapters.{adapter_str}"
+    try:
+        mod = importlib.import_module(prefixed)
+        return mod, attr_name
+    except ModuleNotFoundError as exc:
+        print(
+            f"error: adapter {adapter_str!r} not found ({exc})",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+
+
 def _cmd_list(args: argparse.Namespace) -> int:
     fixtures = load_fixtures(Path(args.fixtures))
     if not fixtures.fixtures:
@@ -82,7 +203,9 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    if not args.adapter:
+    # Support run-python subcommand: --agent maps to --adapter.
+    adapter_str = getattr(args, "adapter", "") or getattr(args, "agent", "") or ""
+    if not adapter_str:
         print(
             "error: --adapter is required for CLI runs.\n"
             "       For a custom agent, import FixtureRunner and pass your own AgentCallable.",
@@ -90,12 +213,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         )
         return 2
 
-    adapter_mod_name = f"agent_bench.adapters.{args.adapter}"
-    try:
-        adapter = importlib.import_module(adapter_mod_name)
-    except ModuleNotFoundError as exc:
-        print(f"error: adapter {args.adapter!r} not found ({exc})", file=sys.stderr)
-        return 2
+    # Use the new multi-strategy resolver.
+    adapter, attr_name = _resolve_adapter(adapter_str)
 
     if args.timeout < 0:
         print("error: --timeout must be >= 0 (use 0 for unlimited)", file=sys.stderr)
@@ -105,14 +224,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print("error: --module and --script are mutually exclusive", file=sys.stderr)
         return 2
 
-    if not (args.module or args.script) and not hasattr(adapter, "build_agent"):
-        print(f"error: adapter {args.adapter!r} has no build_agent()", file=sys.stderr)
+    if not (args.module or args.script) and not hasattr(adapter, attr_name):
+        print(f"error: adapter {adapter_str!r} has no {attr_name}()", file=sys.stderr)
         return 2
 
     if hasattr(adapter, "install"):
         adapter.install()
 
-    if args.adapter == "example_adapter" and not args.patch_config:
+    if adapter_str == "example_adapter" and not args.patch_config:
         print(
             "warning: --adapter example_adapter has a no-op install() and no "
             "--patch-config; the run will likely capture zero events",
@@ -162,7 +281,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
         agent = runpy_agent
     else:
-        agent = adapter.build_agent(
+        builder = getattr(adapter, attr_name)
+        agent = builder(
             model=args.model or None,
             max_steps=args.max_steps,
             timeout=args.timeout,
@@ -212,13 +332,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
     results = runner.run_all(only=only)
     summary = summarize(results, pricing=DEFAULT_PRICING)
 
-    out_dir = Path(args.output) if args.output else _auto_output_dir(args.adapter)
+    out_dir = Path(args.output) if args.output else _auto_output_dir(adapter_str)
     run_json, summary_md = write_report(
         out_dir,
         results,
         summary,
         config={
-            "adapter": args.adapter,
+            "adapter": adapter_str,
             "model": args.model,
             "max_steps": args.max_steps,
             "timeout": args.timeout,
@@ -321,12 +441,52 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--module", default="", help="Python module to run via runpy (e.g. my_agent)")
     p_run.add_argument("--script", default="", help="Python script path to run via runpy")
     p_run.add_argument(
+        "--fixture-loader",
+        default="",
+        help="module:callable that loads custom fixtures (e.g. mypkg.loaders:load)",
+    )
+    p_run.add_argument(
         "target_args",
         nargs=argparse.REMAINDER,
         default=[],
         help="Arguments forwarded to the target module/script (after --)",
     )
     p_run.set_defaults(func=_cmd_run)
+
+    # run-python: alias for run with --agent instead of --adapter (C19, C20)
+    p_run_py = subs.add_parser(
+        "run-python",
+        help="Run the benchmark against a Python agent (alias for 'run')",
+    )
+    p_run_py.add_argument("--agent", default="", help="Adapter spec (same syntax as --adapter)")
+    p_run_py.add_argument("--fixtures", default=str(_DEFAULT_FIXTURES))
+    p_run_py.add_argument("--output", default="")
+    p_run_py.add_argument("--only", default="", help="comma-separated fixture ids")
+    p_run_py.add_argument(
+        "--bundle",
+        default="",
+        help="Task bundle name (e.g. 'quick') or path to a bundle JSON file",
+    )
+    p_run_py.add_argument("--model", default="")
+    p_run_py.add_argument("--max-steps", type=int, default=12)
+    p_run_py.add_argument("--timeout", type=int, default=300)
+    p_run_py.add_argument("--test-timeout", type=int, default=120)
+    p_run_py.add_argument("--keep-workdirs", action="store_true")
+    p_run_py.add_argument("--patch-config", default="")
+    p_run_py.add_argument("--module", default="")
+    p_run_py.add_argument("--script", default="")
+    p_run_py.add_argument(
+        "--fixture-loader",
+        default="",
+        help="module:callable that loads custom fixtures (e.g. mypkg.loaders:load)",
+    )
+    p_run_py.add_argument(
+        "target_args",
+        nargs=argparse.REMAINDER,
+        default=[],
+        help="Arguments forwarded to the target module/script (after --)",
+    )
+    p_run_py.set_defaults(func=_cmd_run)
 
     p_report = subs.add_parser("report", help="Re-render a run.json")
     p_report.add_argument("run_json")

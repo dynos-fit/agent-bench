@@ -31,6 +31,44 @@ from agent_bench.runner import FixtureRunner, RunnerConfig
 
 
 _DEFAULT_FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "python_small"
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_bundle(name_or_path: str) -> list[str]:
+    """Load a task bundle JSON and return the task ID list.
+
+    Resolves *name_or_path* as a direct file path first; if that doesn't
+    exist, tries ``tasks/<name_or_path>.json`` under the repo root.
+    Raises ``SystemExit(2)`` on missing file, invalid JSON, or missing
+    ``tasks`` key.
+    """
+    path = Path(name_or_path)
+    if not path.is_file():
+        path = _REPO_ROOT / "tasks" / f"{name_or_path}.json"
+    if not path.is_file():
+        print(f"error: bundle not found: {name_or_path}", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        print(f"error: cannot read bundle {path}: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    if not isinstance(data, dict) or "tasks" not in data:
+        print(f"error: bundle {path} missing 'tasks' key", file=sys.stderr)
+        raise SystemExit(2)
+    return list(data["tasks"])
+
+
+def _resolve_bundle_filter(bundle_tasks: list[str], only_csv: str) -> list[str]:
+    """Intersect *bundle_tasks* with a comma-separated ``--only`` string.
+
+    When *only_csv* is empty, all bundle tasks are returned unchanged.
+    Order is preserved from *bundle_tasks*.
+    """
+    if not only_csv:
+        return list(bundle_tasks)
+    only_set = {s.strip() for s in only_csv.split(",") if s.strip()}
+    return [t for t in bundle_tasks if t in only_set]
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
@@ -130,10 +168,35 @@ def _cmd_run(args: argparse.Namespace) -> int:
             timeout=args.timeout,
         )
 
+    # Resolve --bundle + --only into the effective task filter.
+    fixtures_dir = Path(args.fixtures)
+    if args.bundle:
+        bundle_tasks = _load_bundle(args.bundle)
+        only = _resolve_bundle_filter(bundle_tasks, args.only) or None
+        # Override fixtures_dir from bundle if user didn't explicitly set --fixtures.
+        bundle_path = Path(args.bundle)
+        if not bundle_path.is_file():
+            bundle_path = _REPO_ROOT / "tasks" / f"{args.bundle}.json"
+        if bundle_path.is_file():
+            bundle_data = json.loads(bundle_path.read_text(encoding="utf-8"))
+            bundle_fixtures_dir = bundle_data.get("fixtures_dir")
+            if bundle_fixtures_dir:
+                user_explicit = args.fixtures != str(_DEFAULT_FIXTURES)
+                if user_explicit:
+                    print(
+                        f"warning: --fixtures {args.fixtures} overrides bundle's "
+                        f"fixtures_dir '{bundle_fixtures_dir}'",
+                        file=sys.stderr,
+                    )
+                else:
+                    fixtures_dir = _REPO_ROOT / bundle_fixtures_dir
+    else:
+        only = [s for s in (args.only or "").split(",") if s.strip()] or None
+
     using_subprocess = bool(args.module or args.script)
     runner = FixtureRunner(
         agent=agent,
-        fixtures_dir=Path(args.fixtures),
+        fixtures_dir=fixtures_dir,
         config=RunnerConfig(
             agent_timeout_sec=args.timeout,
             test_timeout_sec=args.test_timeout,
@@ -146,7 +209,6 @@ def _cmd_run(args: argparse.Namespace) -> int:
         ),
     )
 
-    only = [s for s in (args.only or "").split(",") if s.strip()] or None
     results = runner.run_all(only=only)
     summary = summarize(results, pricing=DEFAULT_PRICING)
 
@@ -229,6 +291,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--fixtures", default=str(_DEFAULT_FIXTURES))
     p_run.add_argument("--output", default="")
     p_run.add_argument("--only", default="", help="comma-separated fixture ids")
+    p_run.add_argument(
+        "--bundle",
+        default="",
+        help="Task bundle name (e.g. 'quick') or path to a bundle JSON file",
+    )
     p_run.add_argument("--model", default="")
     p_run.add_argument("--max-steps", type=int, default=12)
     p_run.add_argument(

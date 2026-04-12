@@ -276,7 +276,17 @@ their stated symptom.
 | `late_binding_closure` | python-footgun | high | lambda in `for` loop captures variable by reference |
 | `modify_during_iteration` | python-footgun | high | `list.remove()` while iterating skips elements |
 
-Task bundles:
+Task bundles (use with `--bundle`):
+
+```bash
+# Run the quick sanity bundle (5 fixtures)
+python -m agent_bench run --adapter example_adapter --module my_agent.cli \
+  --patch-config patch_config.json --bundle quick
+
+# Run only specific tasks from the default bundle
+python -m agent_bench run --adapter example_adapter --module my_agent.cli \
+  --patch-config patch_config.json --bundle default --only off_by_one,missing_return
+```
 
 - **`tasks/default.json`** — all 15, ordered roughly easy-to-hard for a
   human skim. Full run.
@@ -288,6 +298,10 @@ Task bundles:
   comparing how well a model recognizes language-level traps that pure
   logic-reasoning doesn't catch: `mutable_default_arg`, `late_binding_closure`,
   `modify_during_iteration`, `integer_division_type`, `bare_except_swallows`.
+
+`--bundle` accepts a bundle name (resolves to `tasks/<name>.json`) or a direct
+file path. When combined with `--only`, the effective filter is the intersection
+of the bundle's task list and the `--only` IDs.
 
 ## Standalone prompts (`prompts/`)
 
